@@ -15,6 +15,7 @@ import {
   Star,
 } from 'lucide-react';
 import { AppUser, ConsensusPrediction, MatchItem, MatchPrediction, MatchSummary } from '../types';
+import { fetchConsensusWithFallback, fetchMatchSummaryWithFallback } from '../lib/liveFallback';
 import { TeamCrest } from './TeamCrest';
 
 interface MatchDetailPanelProps {
@@ -165,8 +166,7 @@ export function MatchDetailPanel({
     let cancelled = false;
     const loadSummary = (quiet = false) => {
       if (!quiet) setSummaryLoading(true);
-      fetch(`/api/matches/${encodeURIComponent(match.id)}/summary`, { cache: 'no-store' })
-        .then((res) => (res.ok ? res.json() : null))
+      fetchMatchSummaryWithFallback(match.id)
         .then((data) => {
           if (!cancelled && data) setSummary(data);
         })
@@ -206,25 +206,7 @@ export function MatchDetailPanel({
       setConsensusLoading(true);
       setConsensusError('');
       try {
-        const res = await fetch(`/api/matches/${encodeURIComponent(match.id)}/consensus`, {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
-          cache: 'no-store',
-          body: JSON.stringify({
-            homeName: match.home.name,
-            awayName: match.away.name,
-            leagueName: match.leagueName,
-            matchDate: match.date,
-            scoreSig,
-            forceRefresh,
-          }),
-        });
-        const data = await res.json();
-        if (!res.ok) {
-          setConsensusError(data?.error || 'Could not reach consensus engine.');
-          return;
-        }
-        const typed = data as ConsensusPrediction;
+        const typed = await fetchConsensusWithFallback(match, scoreSig, forceRefresh);
         consensusClientCache.set(consensusCacheKey, typed);
         setConsensus(typed);
       } catch {
@@ -233,7 +215,7 @@ export function MatchDetailPanel({
         setConsensusLoading(false);
       }
     },
-    [match.id, match.home.name, match.away.name, match.leagueName, match.date, consensusCacheKey, scoreSig]
+    [match, consensusCacheKey, scoreSig]
   );
 
   useEffect(() => {

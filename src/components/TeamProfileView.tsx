@@ -2,6 +2,7 @@ import { useEffect, useState } from 'react';
 import { ArrowLeft, Calendar, MapPin } from 'lucide-react';
 import { MatchItem, MatchPrediction, TeamSchedulePayload } from '../types';
 import { computeMatchPrediction } from '../lib/predictions';
+import { fetchTeamScheduleWithFallback } from '../lib/liveFallback';
 import { TeamCrest } from './TeamCrest';
 
 interface TeamProfileViewProps {
@@ -40,14 +41,14 @@ export function TeamProfileView({ teamId, initialName, initialLogo, onBack, onSe
     setLoading(true);
     setError('');
     setTab('upcoming');
-    fetch(`/api/teams/${encodeURIComponent(teamId)}/schedule`)
-      .then(async (res) => {
-        const json = await res.json();
-        if (!res.ok) throw new Error(json?.error || 'Could not load club schedule.');
-        return json as TeamSchedulePayload;
-      })
+    fetchTeamScheduleWithFallback(teamId)
       .then((payload) => {
-        if (!cancelled) setData(payload);
+        if (cancelled) return;
+        if (!payload) {
+          setError('Could not load club schedule.');
+        } else {
+          setData(payload);
+        }
       })
       .catch((err) => {
         if (!cancelled) setError(err instanceof Error ? err.message : 'Unable to load team schedule.');

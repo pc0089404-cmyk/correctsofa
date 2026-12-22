@@ -1,6 +1,9 @@
 const ACCESS_TOKEN_KEY = 'correctsofa-access-token';
 const ACCESS_COOKIE_NAME = 'correctsofa_access_token';
+const LAST_ACTIVE_KEY = 'correctsofa-last-active-at';
+const LAST_ACTIVE_COOKIE_NAME = 'correctsofa_last_active';
 const ONE_YEAR_SECONDS = 60 * 60 * 24 * 365;
+export const INACTIVITY_EXPIRY_MS = 3 * 24 * 60 * 60 * 1000; // 3 days (72 hours)
 
 function readCookie(name: string): string {
   if (typeof document === 'undefined' || !document.cookie) return '';
@@ -25,6 +28,48 @@ function writeCookie(name: string, value: string, maxAgeSeconds: number): void {
   if (proto !== 'http:' && proto !== 'https:') return;
   const secureAttr = proto === 'https:' ? '; Secure' : '';
   document.cookie = `${name}=${encodeURIComponent(value)}; max-age=${maxAgeSeconds}; path=/; SameSite=Lax${secureAttr}`;
+}
+
+export function loadLastActiveAt(): number | null {
+  let raw = '';
+  try {
+    raw = window.localStorage.getItem(LAST_ACTIVE_KEY) || '';
+  } catch {
+    raw = '';
+  }
+  if (!raw) {
+    try {
+      raw = window.sessionStorage.getItem(LAST_ACTIVE_KEY) || '';
+    } catch {
+      raw = '';
+    }
+  }
+  if (!raw) {
+    raw = readCookie(LAST_ACTIVE_COOKIE_NAME);
+  }
+  const n = Number(raw);
+  return Number.isFinite(n) && n > 0 ? n : null;
+}
+
+export function touchLastActive(): void {
+  const now = String(Date.now());
+  try {
+    window.localStorage.setItem(LAST_ACTIVE_KEY, now);
+  } catch {
+    // ignore
+  }
+  try {
+    window.sessionStorage.setItem(LAST_ACTIVE_KEY, now);
+  } catch {
+    // ignore
+  }
+  writeCookie(LAST_ACTIVE_COOKIE_NAME, now, ONE_YEAR_SECONDS);
+}
+
+export function hasExceededInactivityWindow(): boolean {
+  const last = loadLastActiveAt();
+  if (!last) return false;
+  return Date.now() - last > INACTIVITY_EXPIRY_MS;
 }
 
 export function loadSavedAccessToken(): string {

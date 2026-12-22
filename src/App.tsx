@@ -18,17 +18,6 @@ import {
   User,
   X,
 } from 'lucide-react';
-import { onAuthStateChanged, signInWithPopup, signOut } from 'firebase/auth';
-import { auth, googleProvider, testConnection } from './lib/firebase';
-import {
-  addCloudSlip,
-  deleteCloudSlip,
-  getCloudProfile,
-  loadCloudFavorites,
-  loadCloudSlips,
-  saveCloudProfile,
-  toggleCloudFavorite,
-} from './lib/firestoreService';
 import { computeMatchPrediction } from './lib/predictions';
 import {
   AlertCategoryPrefs,
@@ -54,6 +43,7 @@ import { ALL_COUNTRY_LEAGUES, POPULAR_LEAGUES } from './data/leagues';
 import { AppUser, MatchItem, MatchPrediction, SavedSlip, TeamSearchResult } from './types';
 import { CorrectSofaLogo } from './components/CorrectSofaLogo';
 import { IpGateView } from './components/IpGateView';
+import { WelcomeSuccessOverlay } from './components/WelcomeSuccessOverlay';
 import { AlertsBanner } from './components/AlertsBanner';
 import { AlertsSheet } from './components/AlertsSheet';
 import { MatchRow } from './components/MatchRow';
@@ -66,8 +56,30 @@ import { PredictionsHubView } from './components/PredictionsHubView';
 import { TeamProfileView } from './components/TeamProfileView';
 import { TeamCrest } from './components/TeamCrest';
 import { ProfileSettingsView } from './components/ProfileSettingsView';
-import { clearSavedAccessToken, loadSavedAccessToken, saveAccessToken } from './lib/accessStorage';
+import {
+  clearSavedAccessToken,
+  hasExceededInactivityWindow,
+  loadSavedAccessToken,
+  saveAccessToken,
+  touchLastActive,
+} from './lib/accessStorage';
 import { isLocalFallbackToken, verifyLocalFallbackToken } from './lib/accessFallback';
+import {
+  appControlledLogin,
+  appControlledSignup,
+  clearSavedAuthSession,
+  loadLocalFavorites,
+  loadLocalSlips,
+  loadSavedAuthSession,
+  safeFetchJson,
+  saveLocalFavorites,
+  saveLocalSlips,
+} from './lib/localAuth';
+import {
+  fetchLeagueMatchesWithFallback,
+  fetchMatchesWithFallback,
+  fetchSearchWithFallback,
+} from './lib/liveFallback';
 
 type PageTab = 'scores' | 'predictions' | 'alerts' | 'slips' | 'standings' | 'auth' | 'profile';
 type MainMode = 'matches' | 'leagues';
@@ -99,8 +111,10 @@ function getRelativeLabel(d: Date): string {
 }
 
 export default function App() {
-  // Server-verified IP access gate
+  // Server-verified IP access gate (3-day inactivity expiry: returning within 24h stays unlocked)
   const [accessStatus, setAccessStatus] = useState<'checking' | 'locked' | 'granted'>('checking');
+  const [postIpAuthRequired, setPostIpAuthRequired] = useState(false);
+  const [welcomeUsername, setWelcomeUsername] = useState<string | null>(null);
 
   useEffect(() => {
     document.documentElement.classList.add('dark');
@@ -114,8 +128,16 @@ export default function App() {
       return;
     }
 
+    // Re-prompt IP only if user has been away from the app for > 3 full days
+    if (hasExceededInactivityWindow()) {
+      clearSavedAccessToken();
+      setAccessStatus('locked');
+      return;
+    }
+
     if (isLocalFallbackToken(savedToken)) {
       if (verifyLocalFallbackToken(savedToken)) {
+        touchLastActive();
         setAccessStatus('granted');
       } else {
         clearSavedAccessToken();
@@ -147,8 +169,8 @@ export default function App() {
         }
         if (cancelled) return;
         if (!data) {
-          // Proxy returned HTML (e.g. __cookie_check.html); preserve valid-looking token
           if (savedToken.includes('.')) {
+            touchLastActive();
             setAccessStatus('granted');
           } else {
             setAccessStatus('locked');
@@ -156,6 +178,7 @@ export default function App() {
           return;
         }
         if (data.ok) {
+          touchLastActive();
           setAccessStatus('granted');
         } else {
           clearSavedAccessToken();
@@ -170,6 +193,7 @@ export default function App() {
           return;
         }
         if (savedToken.includes('.')) {
+          touchLastActive();
           setAccessStatus('granted');
         } else {
           setAccessStatus('locked');
@@ -184,9 +208,31 @@ export default function App() {
     };
   }, []);
 
+  // Keep last-active timestamp fresh while using the app so 24h returns stay unlocked
+  useEffect(() => {
+    if (accessStatus !== 'granted') return;
+    touchLastActive();
+    const onActive = () => {
+      if (document.visibilityState === 'visible') touchLastActive();
+    };
+    window.addEventListener('focus', onActive);
+    document.addEventListener('visibilitychange', onActive);
+    const iv = window.setInterval(() => touchLastActive(), 60_000);
+    return () => {
+      window.removeEventListener('focus', onActive);
+      document.removeEventListener('visibilitychange', onActive);
+      window.clearInterval(iv);
+    };
+  }, [accessStatus]);
+
   const handleIpVerified = useCallback((token: string) => {
     saveAccessToken(token);
+    touchLastActive();
     setAccessStatus('granted');
+    const existingSession = loadSavedAuthSession();
+    if (!existingSession) {
+      setPostIpAuthRequired(true);
+    }
   }, []);
 
   // Navigation state
@@ -354,13 +400,16 @@ export default function App() {
   const [countryFilterQuery, setCountryFilterQuery] = useState('');
   const [activeLeagueView, setActiveLeagueView] = useState<{ slug: string; name: string } | null>(null);
 
-  // Auth & persistence
-  const [user, setUser] = useState<AppUser | null>(null);
-  const [bearerToken, setBearerToken] = useState<string | null>(null);
-  const [pendingGoogleUid, setPendingGoogleUid] = useState<string | null>(null);
-  const [pendingGoogleEmail, setPendingGoogleEmail] = useState<string>('');
-  const [slips, setSlips] = useState<SavedSlip[]>([]);
-  const [favorites, setFavorites] = useState<string[]>([]);
+  // Auth & persistence (app-controlled session + slips/favorites)
+  const initialSession = useMemo(() => loadSavedAuthSession(), []);
+  const [user, setUser] = useState<AppUser | null>(() => initialSession?.user ?? null);
+  const [bearerToken, setBearerToken] = useState<string | null>(() => initialSession?.token ?? null);
+  const [slips, setSlips] = useState<SavedSlip[]>(() =>
+    initialSession?.user ? loadLocalSlips(initialSession.user.id) : []
+  );
+  const [favorites, setFavorites] = useState<string[]>(() =>
+    loadLocalFavorites(initialSession?.user?.id)
+  );
   const [toast, setToast] = useState<string | null>(null);
 
   const showToast = useCallback((msg: string) => {
@@ -368,42 +417,7 @@ export default function App() {
     window.setTimeout(() => setToast((curr) => (curr === msg ? null : curr)), 2400);
   }, []);
 
-  // Firebase Auth listener
-  useEffect(() => {
-    const unsub = onAuthStateChanged(auth, async (fbUser) => {
-      if (fbUser) {
-        void testConnection();
-        try {
-          const profile = await getCloudProfile(fbUser.uid);
-          if (profile) {
-            setUser({
-              id: fbUser.uid,
-              username: profile.username,
-              sportyBetNumber: profile.sportyBetNumber,
-              email: profile.email || fbUser.email || undefined,
-              authProvider: 'google',
-              createdAt: new Date().toISOString(),
-            });
-            setPendingGoogleUid(null);
-            const [cloudSlips, cloudFavs] = await Promise.all([
-              loadCloudSlips(fbUser.uid),
-              loadCloudFavorites(fbUser.uid),
-            ]);
-            setSlips(cloudSlips);
-            setFavorites(cloudFavs);
-          } else {
-            setPendingGoogleUid(fbUser.uid);
-            setPendingGoogleEmail(fbUser.email || '');
-          }
-        } catch {
-          showToast('Signed in, but could not load cloud profile.');
-        }
-      }
-    });
-    return unsub;
-  }, [showToast]);
-
-  // Fast fetch with instant cached render + background live diffing
+  // Fast fetch with instant cached render + background live diffing + direct ESPN CORS fallback
   const fetchMatches = useCallback(
     async (targetCompact: string, quiet = false) => {
       const cached = matchesCacheRef.current.get(targetCompact);
@@ -417,13 +431,12 @@ export default function App() {
       }
 
       try {
-        const res = await fetch(`/api/matches?date=${targetCompact}&league=all`, { cache: 'no-store' });
-        const data = await res.json();
-        if (!res.ok) {
-          if (!quiet && !cached) setError(data?.error || 'Could not load football fixtures.');
+        const result = await fetchMatchesWithFallback(targetCompact);
+        if (result.error && result.matches.length === 0) {
+          if (!quiet && !cached) setError(result.error);
           return;
         }
-        const list: MatchItem[] = Array.isArray(data.matches) ? data.matches : [];
+        const list = result.matches;
 
         // Detect live events (kickoff, goal, penalty, red card, HT, 2H, FT, soon)
         const detected = detectMatchAlerts(prevMatchesRef.current, list, subscribedIdsRef.current);
@@ -519,10 +532,9 @@ export default function App() {
     setGlobalSearching(true);
     const timer = window.setTimeout(async () => {
       try {
-        const res = await fetch(`/api/search?q=${encodeURIComponent(q)}`);
-        const data = await res.json();
-        if (!cancelled && res.ok) {
-          setGlobalResults(Array.isArray(data.teams) ? data.teams : []);
+        const teams = await fetchSearchWithFallback(q);
+        if (!cancelled) {
+          setGlobalResults(teams);
           setGlobalDropdownOpen(true);
         }
       } catch {
@@ -546,13 +558,12 @@ export default function App() {
     setLoading(true);
     setError('');
     try {
-      const res = await fetch(`/api/leagues/${encodeURIComponent(slug)}/matches`);
-      const data = await res.json();
-      if (!res.ok) {
-        setError(data?.error || `Could not load ${name} fixtures.`);
+      const data = await fetchLeagueMatchesWithFallback(slug, name);
+      if (data.error) {
+        setError(data.error);
         setMatches([]);
       } else {
-        const list: MatchItem[] = Array.isArray(data.matches) ? data.matches : [];
+        const list = data.matches;
         prevMatchesRef.current = list;
         setMatches(list);
         setLastUpdated(new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit', hour12: false }));
@@ -584,120 +595,85 @@ export default function App() {
     return predictions[selectedMatch.id] || computeMatchPrediction(selectedMatch);
   }, [selectedMatch, predictions]);
 
-  // Auth handlers
-  const loadSportyData = async (token: string) => {
+  // App-controlled Auth & persistence handlers
+  const loadSportyData = async (token: string, userId: string) => {
+    const localSlips = loadLocalSlips(userId);
+    const localFavs = loadLocalFavorites(userId);
+    setSlips(localSlips);
+    setFavorites(localFavs);
+
+    if (token.startsWith('local-auth:')) return;
+
     const headers = { Authorization: `Bearer ${token}` };
     const [slipsRes, favRes] = await Promise.all([
-      fetch('/api/slips', { headers }),
-      fetch('/api/favorites', { headers }),
+      safeFetchJson<{ slips?: SavedSlip[] }>('/api/slips', { headers }),
+      safeFetchJson<{ favorites?: string[] }>('/api/favorites', { headers }),
     ]);
-    if (slipsRes.ok) {
-      const d = await slipsRes.json();
-      setSlips(Array.isArray(d.slips) ? d.slips : []);
+    if (slipsRes.isJson && slipsRes.ok && Array.isArray(slipsRes.data?.slips)) {
+      setSlips(slipsRes.data.slips);
+      saveLocalSlips(userId, slipsRes.data.slips);
     }
-    if (favRes.ok) {
-      const d = await favRes.json();
-      setFavorites(Array.isArray(d.favorites) ? d.favorites : []);
+    if (favRes.isJson && favRes.ok && Array.isArray(favRes.data?.favorites)) {
+      setFavorites(favRes.data.favorites);
+      saveLocalFavorites(favRes.data.favorites, userId);
     }
   };
 
   const handleSportySignup = async (username: string, sportyBetNumber: string, password: string) => {
-    const res = await fetch('/api/auth/signup', {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ username, sportyBetNumber, password }),
-    });
-    const data = await res.json();
-    if (!res.ok) throw new Error(data?.error || 'Could not create account.');
-    setBearerToken(data.token);
-    setUser(data.user);
+    const session = await appControlledSignup(username, sportyBetNumber, password);
+    setBearerToken(session.token);
+    setUser(session.user);
     setSlips([]);
-    setFavorites([]);
-    setActiveTab('scores');
-    showToast(`Welcome, @${data.user.username}!`);
+    saveLocalSlips(session.user.id, []);
+    setPostIpAuthRequired(false);
+    setWelcomeUsername(session.user.username);
   };
 
   const handleSportyLogin = async (identifier: string, password: string) => {
-    const res = await fetch('/api/auth/login', {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ identifier, password }),
-    });
-    const data = await res.json();
-    if (!res.ok) throw new Error(data?.error || 'Invalid login details.');
-    setBearerToken(data.token);
-    setUser(data.user);
-    await loadSportyData(data.token);
-    setActiveTab('scores');
-    showToast(`Signed in as @${data.user.username}`);
-  };
-
-  const handleGoogleSignIn = async () => {
-    await signInWithPopup(auth, googleProvider);
-  };
-
-  const handleCompleteGoogleProfile = async (username: string, sportyBetNumber: string) => {
-    if (!pendingGoogleUid) return;
-    await saveCloudProfile(pendingGoogleUid, username, sportyBetNumber);
-    setUser({
-      id: pendingGoogleUid,
-      username,
-      sportyBetNumber: sportyBetNumber.replace(/[\s\-()]/g, ''),
-      email: pendingGoogleEmail || undefined,
-      authProvider: 'google',
-      createdAt: new Date().toISOString(),
-    });
-    setPendingGoogleUid(null);
-    const [cloudSlips, cloudFavs] = await Promise.all([
-      loadCloudSlips(pendingGoogleUid),
-      loadCloudFavorites(pendingGoogleUid),
-    ]);
-    setSlips(cloudSlips);
-    setFavorites(cloudFavs);
-    setActiveTab('scores');
-    showToast(`Linked @${username}`);
+    const session = await appControlledLogin(identifier, password);
+    setBearerToken(session.token);
+    setUser(session.user);
+    await loadSportyData(session.token, session.user.id);
+    setPostIpAuthRequired(false);
+    setWelcomeUsername(session.user.username);
   };
 
   const handleLogout = async () => {
-    if (user?.authProvider === 'google') {
-      await signOut(auth);
-    } else if (bearerToken) {
+    if (bearerToken && !bearerToken.startsWith('local-auth:')) {
       await fetch('/api/auth/logout', {
         method: 'POST',
         headers: { Authorization: `Bearer ${bearerToken}` },
       }).catch(() => {});
     }
+    clearSavedAuthSession();
     setUser(null);
     setBearerToken(null);
-    setPendingGoogleUid(null);
     setSlips([]);
-    setFavorites([]);
+    setFavorites(loadLocalFavorites());
     showToast('Signed out');
   };
 
   const handleToggleFavorite = async (matchId: string) => {
     const isFav = favorites.includes(matchId);
-    setFavorites(isFav ? favorites.filter((id) => id !== matchId) : [...favorites, matchId]);
-    if (!user) return;
+    const nextFavs = isFav ? favorites.filter((id) => id !== matchId) : [...favorites, matchId];
+    setFavorites(nextFavs);
+    saveLocalFavorites(nextFavs, user?.id);
+    if (!user || !bearerToken || bearerToken.startsWith('local-auth:')) return;
     try {
-      if (user.authProvider === 'google') {
-        await toggleCloudFavorite(user.id, matchId, !isFav);
-      } else if (bearerToken) {
-        if (!isFav) {
-          await fetch('/api/favorites', {
-            method: 'POST',
-            headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${bearerToken}` },
-            body: JSON.stringify({ matchId }),
-          });
-        } else {
-          await fetch(`/api/favorites/${encodeURIComponent(matchId)}`, {
-            method: 'DELETE',
-            headers: { Authorization: `Bearer ${bearerToken}` },
-          });
-        }
+      if (!isFav) {
+        await safeFetchJson('/api/favorites', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${bearerToken}` },
+          body: JSON.stringify({ matchId }),
+        });
+      } else {
+        await safeFetchJson(`/api/favorites/${encodeURIComponent(matchId)}`, {
+          method: 'DELETE',
+          headers: { Authorization: `Bearer ${bearerToken}` },
+        });
       }
     } catch {
-      showToast('Could not sync pin.');
+      // Local favorites already saved cleanly
     }
   };
 
@@ -720,38 +696,49 @@ export default function App() {
       stakeNote,
     };
 
-    if (user.authProvider === 'google') {
-      const saved = await addCloudSlip(user.id, slipPayload);
-      setSlips((curr) => [saved, ...curr]);
-    } else if (bearerToken) {
-      const res = await fetch('/api/slips', {
+    const localSlip: SavedSlip = {
+      id: `slip_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 6)}`,
+      ownerId: user.id,
+      ...slipPayload,
+      status: 'pending',
+      createdAt: Date.now(),
+    };
+
+    let savedSlip = localSlip;
+    if (bearerToken && !bearerToken.startsWith('local-auth:')) {
+      const serverRes = await safeFetchJson<{ slip?: SavedSlip }>('/api/slips', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${bearerToken}` },
         body: JSON.stringify(slipPayload),
       });
-      const data = await res.json();
-      if (!res.ok) throw new Error(data?.error || 'Could not save slip.');
-      setSlips((curr) => [data.slip, ...curr]);
+      if (serverRes.isJson && serverRes.ok && serverRes.data?.slip) {
+        savedSlip = serverRes.data.slip;
+      }
     }
+
+    setSlips((curr) => {
+      const next = [savedSlip, ...curr];
+      saveLocalSlips(user.id, next);
+      return next;
+    });
     showToast(`Saved ${match.home.abbreviation} vs ${match.away.abbreviation}`);
   };
 
   const handleDeleteSlip = async (slipId: string) => {
-    setSlips((curr) => curr.filter((s) => s.id !== slipId));
-    if (!user) return;
-    try {
-      if (user.authProvider === 'google') {
-        await deleteCloudSlip(user.id, slipId);
-      } else if (bearerToken) {
-        await fetch(`/api/slips/${encodeURIComponent(slipId)}`, {
-          method: 'DELETE',
-          headers: { Authorization: `Bearer ${bearerToken}` },
-        });
-      }
+    setSlips((curr) => {
+      const next = curr.filter((s) => s.id !== slipId);
+      if (user) saveLocalSlips(user.id, next);
+      return next;
+    });
+    if (!user || !bearerToken || bearerToken.startsWith('local-auth:')) {
       showToast('Slip removed');
-    } catch {
-      showToast('Could not remove slip.');
+      return;
     }
+    await safeFetchJson(`/api/slips/${encodeURIComponent(slipId)}`, {
+      method: 'DELETE',
+      headers: { Authorization: `Bearer ${bearerToken}` },
+    });
+    showToast('Slip removed');
   };
 
   const toggleLeagueAccordion = (name: string) => {
@@ -779,6 +766,34 @@ export default function App() {
 
   if (accessStatus === 'locked') {
     return <IpGateView onVerified={handleIpVerified} />;
+  }
+
+  if (welcomeUsername) {
+    return (
+      <WelcomeSuccessOverlay
+        username={welcomeUsername}
+        onContinue={() => {
+          setWelcomeUsername(null);
+          setPostIpAuthRequired(false);
+          setActiveTab('scores');
+        }}
+      />
+    );
+  }
+
+  if (postIpAuthRequired && !user) {
+    return (
+      <AuthView
+        currentUser={user}
+        isFirstScreen
+        onSportySignup={handleSportySignup}
+        onSportyLogin={handleSportyLogin}
+        onCancel={() => {
+          setPostIpAuthRequired(false);
+          setActiveTab('scores');
+        }}
+      />
+    );
   }
 
   return (
@@ -966,14 +981,10 @@ export default function App() {
       <main className="flex-1">
         {activeTab === 'auth' && (
           <AuthView
-            needsGoogleProfileLink={Boolean(pendingGoogleUid)}
-            googleEmail={pendingGoogleEmail}
             currentUser={user}
             isFirstScreen={false}
             onSportySignup={handleSportySignup}
             onSportyLogin={handleSportyLogin}
-            onGoogleSignIn={handleGoogleSignIn}
-            onCompleteGoogleProfile={handleCompleteGoogleProfile}
             onCancel={() => setActiveTab('profile')}
           />
         )}

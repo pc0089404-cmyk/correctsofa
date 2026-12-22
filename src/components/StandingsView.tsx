@@ -2,6 +2,7 @@ import { useEffect, useState } from 'react';
 import { ArrowLeft, RefreshCw } from 'lucide-react';
 import { StandingRow } from '../types';
 import { TeamCrest } from './TeamCrest';
+import { fetchStandingsWithFallback } from '../lib/liveFallback';
 
 const STANDINGS_LEAGUES = [
   { slug: 'eng.1', label: 'Premier League', country: 'England' },
@@ -32,13 +33,12 @@ export function StandingsView({ onBack }: StandingsViewProps) {
     setLoading(true);
     setError('');
     try {
-      const res = await fetch(`/api/standings?league=${encodeURIComponent(target)}`);
-      const data = await res.json();
-      if (!res.ok) {
-        setError(data?.error || 'Could not load standings.');
+      const data = await fetchStandingsWithFallback(target);
+      if (data.error) {
+        setError(data.error);
         setRows([]);
       } else {
-        setRows(Array.isArray(data.rows) ? data.rows : []);
+        setRows(data.rows);
         setLeagueName(data.leagueName || target);
         setCountry(data.country || '');
       }
