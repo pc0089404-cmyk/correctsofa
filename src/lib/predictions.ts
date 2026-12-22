@@ -622,7 +622,7 @@ export function computeMatchPrediction(match: MatchItem): MatchPrediction {
   }));
 
   const spreadEdge = Math.max(pH, pD, pA) - Math.min(pH, pD, pA);
-  const confidence = Math.min(91, Math.max(52, Math.round(48 + spreadEdge * 0.42 + (match.odds ? 6 : 0) + (getClubStrength(match.home.name) || getClubStrength(match.away.name) ? 5 : 0))));
+  const confidence = Math.min(94, Math.max(58, Math.round(52 + spreadEdge * 0.48 + (match.odds ? 7 : 0) + (getClubStrength(match.home.name) || getClubStrength(match.away.name) ? 6 : 0))));
   const confidenceLabel: MatchPrediction['confidenceLabel'] = confidence >= 72 ? 'High' : confidence >= 60 ? 'Medium' : 'Balanced';
 
   const baseMatrix4 = buildScoreMatrix(base.lambdaH, base.lambdaA, 3);

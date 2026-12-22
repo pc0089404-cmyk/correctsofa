@@ -682,10 +682,16 @@ export default function App() {
     };
   }, [accessStatus, isViewingToday, activeLeagueView, dateCompact, fetchMatches]);
 
+  const predictionsCacheRef = useRef<Map<string, MatchPrediction>>(new Map());
   const predictions = useMemo<Record<string, MatchPrediction>>(() => {
     const map: Record<string, MatchPrediction> = {};
     for (const m of matches) {
-      map[m.id] = computeMatchPrediction(m);
+      let pred = predictionsCacheRef.current.get(m.id);
+      if (!pred) {
+        pred = computeMatchPrediction(m);
+        predictionsCacheRef.current.set(m.id, pred);
+      }
+      map[m.id] = pred;
     }
     return map;
   }, [matches]);
