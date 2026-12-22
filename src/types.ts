@@ -129,6 +129,7 @@ export interface WebsiteVote {
   winnerPick: '1' | 'X' | '2' | '';
   bttsPick: 'GG' | 'NG' | '';
   note: string;
+  isWon?: boolean | null;
 }
 
 export interface ScoreTallyItem {
@@ -151,6 +152,10 @@ export interface ConsensusPrediction {
   votes: WebsiteVote[];
   sources: Array<{ title: string; url: string }>;
   googleGrounded?: boolean;
+  isFinished?: boolean;
+  finalScore?: string | null;
+  consensusWon?: boolean | null;
+  correctVotesCount?: number;
   updatedAt: string;
   status: 'ok' | 'limited' | 'error';
   message?: string;

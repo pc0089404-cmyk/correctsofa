@@ -1308,105 +1308,41 @@ async function startServer() {
     lh: number,
     la: number,
     dixonRho = 0,
-    liveState = 'pre',
-    period = 1,
-    curH = 0,
-    curA = 0,
-    clockNum = 0,
-    lockedHtH: number | null = null,
-    lockedHtA: number | null = null,
     bttsBoost = 1.0,
     drawBoost = 1.0,
     shShare = 0.56
   ): { ft: string; ht: string; sh: string; winner: '1' | 'X' | '2'; btts: 'GG' | 'NG' } {
-    const isLive = liveState === 'in';
-    const remTotalFrac = isLive ? Math.max(0.08, Math.min(1, (90 - Math.min(88, clockNum)) / 90)) : 1;
-    const remH = Math.max(0.08, lh * remTotalFrac);
-    const remA = Math.max(0.08, la * remTotalFrac);
-
-    // Calibrated pre-match anchor target so Half-Time 1-0 doesn't collapse a realistic 2-1 FT pick down to 1-0!
     let preH = Math.min(5, Math.max(0, Math.round(lh)));
     let preA = Math.min(5, Math.max(0, Math.round(la)));
-    {
-      let bestPreP = -1;
-      const preEdge = lh - la;
-      for (let h = 0; h <= 5; h++) {
-        for (let a = 0; a <= 5; a++) {
-          let pp = consensusPoisson(lh, h) * consensusPoisson(la, a);
-          if (lh + la >= 2.25 && h === 0 && a === 0) pp *= 0.58;
-          if (h >= 1 && a >= 1) pp *= bttsBoost;
-          if (h === a) pp *= drawBoost;
-          if (preEdge >= 0.45 && h <= a) pp *= 0.45;
-          if (preEdge <= -0.45 && a <= h) pp *= 0.45;
-          if (pp > bestPreP) {
-            bestPreP = pp;
-            preH = h;
-            preA = a;
-          }
-        }
-      }
-    }
-
-    const probMoreGoals = isLive ? 1 - Math.exp(-(remH + remA)) : 1;
-
-    // True joint Poisson mode on remaining goals (with Dixon-Coles, BTTS & Draw calibration + live anchor)
-    let addH = 0;
-    let addA = 0;
-    let bestP = -1;
-    const edge = remH - remA;
-
+    let bestPreP = -1;
+    const preEdge = lh - la;
     for (let h = 0; h <= 5; h++) {
-      const ph = consensusPoisson(remH, h);
       for (let a = 0; a <= 5; a++) {
-        let p = ph * consensusPoisson(remA, a);
+        let pp = consensusPoisson(lh, h) * consensusPoisson(la, a);
         if (dixonRho !== 0) {
-          if (h === 0 && a === 0) p *= Math.max(0.1, 1 - remH * remA * dixonRho);
-          else if (h === 1 && a === 0) p *= Math.max(0.1, 1 + remA * dixonRho);
-          else if (h === 0 && a === 1) p *= Math.max(0.1, 1 + remH * dixonRho);
-          else if (h === 1 && a === 1) p *= Math.max(0.1, 1 - dixonRho);
+          if (h === 0 && a === 0) pp *= Math.max(0.1, 1 - lh * la * dixonRho);
+          else if (h === 1 && a === 0) pp *= Math.max(0.1, 1 + la * dixonRho);
+          else if (h === 0 && a === 1) pp *= Math.max(0.1, 1 + lh * dixonRho);
+          else if (h === 1 && a === 1) pp *= Math.max(0.1, 1 - dixonRho);
         }
-        const candH = curH + h;
-        const candA = curA + a;
-        if (!isLive && lh + la >= 2.25 && h === 0 && a === 0) p *= 0.58;
-        if (candH >= 1 && candA >= 1) p *= bttsBoost;
-        if (candH === candA) p *= drawBoost;
-        if (isLive && probMoreGoals >= 0.54 && h === 0 && a === 0) {
-          p *= 0.28;
-        }
-        if (isLive && probMoreGoals >= 0.54 && candH === preH && candA === preA && curH + curA < preH + preA) {
-          p *= 1.48;
-        }
-        if (edge >= 0.45 && h <= a) p *= 0.45;
-        if (edge <= -0.45 && a <= h) p *= 0.45;
-
-        if (p > bestP) {
-          bestP = p;
-          addH = h;
-          addA = a;
+        if (lh + la >= 2.25 && h === 0 && a === 0) pp *= 0.58;
+        if (h >= 1 && a >= 1) pp *= bttsBoost;
+        if (h === a) pp *= drawBoost;
+        if (preEdge >= 0.45 && h <= a) pp *= 0.45;
+        if (preEdge <= -0.45 && a <= h) pp *= 0.45;
+        if (pp > bestPreP) {
+          bestPreP = pp;
+          preH = h;
+          preA = a;
         }
       }
     }
 
-    const totalH = Math.min(7, curH + addH);
-    const totalA = Math.min(7, curA + addA);
-
-    // Coherent 1H + 2H = FT split that ALWAYS respects already-scored goals in live games!
-    let htH: number;
-    let htA: number;
-    if (isLive && period >= 2) {
-      htH = lockedHtH ?? curH;
-      htA = lockedHtA ?? curA;
-    } else if (isLive && period === 1) {
-      const rem1HFrac = Math.max(0, (45 - Math.min(45, clockNum)) / Math.max(1, 90 - Math.min(88, clockNum)));
-      const add1H = Math.min(addH, Math.round(addH * rem1HFrac));
-      const add1A = Math.min(addA, Math.round(addA * rem1HFrac));
-      htH = curH + add1H;
-      htA = curA + add1A;
-    } else {
-      const fhFrac = Math.max(0.36, Math.min(0.49, 1 - shShare));
-      htH = totalH >= 3 ? Math.round(totalH * fhFrac) : totalH === 2 ? 1 : totalH === 1 && lh >= (fhFrac >= 0.46 ? 1.15 : 1.42) ? 1 : 0;
-      htA = totalA >= 3 ? Math.round(totalA * fhFrac) : totalA === 2 ? 1 : totalA === 1 && la >= (fhFrac >= 0.46 ? 1.15 : 1.42) ? 1 : 0;
-    }
+    const totalH = preH;
+    const totalA = preA;
+    const fhFrac = Math.max(0.36, Math.min(0.49, 1 - shShare));
+    const htH = totalH >= 3 ? Math.round(totalH * fhFrac) : totalH === 2 ? 1 : totalH === 1 && lh >= (fhFrac >= 0.46 ? 1.15 : 1.42) ? 1 : 0;
+    const htA = totalA >= 3 ? Math.round(totalA * fhFrac) : totalA === 2 ? 1 : totalA === 1 && la >= (fhFrac >= 0.46 ? 1.15 : 1.42) ? 1 : 0;
 
     const shH = Math.max(0, totalH - htH);
     const shA = Math.max(0, totalA - htA);
@@ -1614,7 +1550,7 @@ async function startServer() {
       const forceRefresh = Boolean(req.body?.forceRefresh);
       const clientScoreSig = typeof req.body?.scoreSig === 'string' ? req.body.scoreSig : '';
 
-      const cacheKey = `${eventId}:${homeName.toLowerCase()}:${awayName.toLowerCase()}:${clientScoreSig}`;
+      const cacheKey = `consensus:${eventId}:${homeName.toLowerCase()}:${awayName.toLowerCase()}`;
       if (!forceRefresh) {
         const hit = consensusCache.get(cacheKey);
         if (hit && Date.now() < hit.expiresAt) {
@@ -1653,7 +1589,7 @@ async function startServer() {
       const mlAway = impliedAmerican(pick?.moneyline?.away?.close?.odds ?? pick?.moneyline?.away?.open?.odds);
       const ouLine = typeof pick?.overUnder === 'number' && pick.overUnder >= 1.5 && pick.overUnder <= 5.5 ? pick.overUnder : null;
 
-      // Detect live / finished state directly from ESPN summary so we NEVER ignore live score!
+      // Detect live / finished state directly from ESPN summary for result verification
       const headerComp = summaryJson?.header?.competitions?.[0];
       const liveState = String(headerComp?.status?.type?.state || 'pre');
       const liveComps: Record<string, any>[] = Array.isArray(headerComp?.competitors) ? headerComp.competitors : [];
@@ -1661,43 +1597,8 @@ async function startServer() {
       const aComp = liveComps.find((c) => c.homeAway === 'away');
       const curH = liveState === 'in' || liveState === 'post' ? Number.parseInt(String(hComp?.score ?? '0'), 10) || 0 : 0;
       const curA = liveState === 'in' || liveState === 'post' ? Number.parseInt(String(aComp?.score ?? '0'), 10) || 0 : 0;
-      const period = Number(headerComp?.status?.period) || (String(headerComp?.status?.type?.shortDetail || '').toUpperCase().includes('HT') ? 2 : 1);
-      const clockNum = Number.parseInt(String(headerComp?.status?.displayClock || '0'), 10) || (period >= 2 ? 45 : 0);
-      const hLines = Array.isArray(hComp?.linescores) ? hComp.linescores : [];
-      const aLines = Array.isArray(aComp?.linescores) ? aComp.linescores : [];
-      const lockedHtH = period >= 2 && hLines[0]?.value !== undefined ? Number(hLines[0].value) || 0 : period >= 2 ? curH : null;
-      const lockedHtA = period >= 2 && aLines[0]?.value !== undefined ? Number(aLines[0].value) || 0 : period >= 2 ? curA : null;
-
-      if (liveState === 'post') {
-        const finalScore = `${curH}-${curA}`;
-        const finalWin: '1' | 'X' | '2' = curH > curA ? '1' : curH === curA ? 'X' : '2';
-        const finalPayload = {
-          matchId: eventId,
-          homeName,
-          awayName,
-          totalSites: 0,
-          ftConsensus: { score: finalScore, votes: 1, percent: 100 },
-          ftBreakdown: [{ score: finalScore, votes: 1, percent: 100 }],
-          htConsensus: null,
-          shConsensus: null,
-          winnerConsensus: {
-            pick: finalWin,
-            label: finalWin === '1' ? `${homeName} Won` : finalWin === '2' ? `${awayName} Won` : 'Draw',
-            votes: 1,
-            total: 1,
-          },
-          bttsConsensus: { pick: curH >= 1 && curA >= 1 ? 'GG' : 'NG', votes: 1, total: 1 },
-          votes: [],
-          sources: googleGrounding.sources,
-          googleGrounded: googleGrounding.googleGrounded,
-          updatedAt: new Date().toISOString(),
-          status: 'ok' as const,
-          message: `Match finished — Final score ${finalScore}.`,
-        };
-        consensusCache.set(cacheKey, { expiresAt: Date.now() + 600_000, data: finalPayload });
-        res.json(finalPayload);
-        return;
-      }
+      const isFinished = liveState === 'post';
+      const finalScore = isFinished ? `${curH}-${curA}` : null;
 
       const avgTier = ((hTier ?? 0.62) + (aTier ?? 0.62)) / 2;
       const baseTotal = Math.max(1.85, Math.min(5.0, ouLine ?? 2.48 + (avgTier - 0.58) * 1.45));
@@ -1735,7 +1636,7 @@ async function startServer() {
       const powerShare = Math.max(0.16, Math.min(0.84, 0.54 + tierDiff * 0.85 + (hStats.winRate - aStats.winRate) * 0.14));
       const [powerLH, powerLA] = clampPair(baseTotal * powerShare, baseTotal * (1 - powerShare));
 
-      // Compute all 36 web-calibrated model votes!
+      // Compute all 36 web-calibrated model votes with permanent stability
       const votes = WEB_CONSENSUS_PROFILES.map((prof) => {
         const blendedH =
           (oddsLH * prof.oddsW + poisLH * prof.poisW + formLH * prof.formW + powerLH * prof.powerW) * prof.tempo;
@@ -1747,17 +1648,12 @@ async function startServer() {
           lh,
           la,
           prof.rho,
-          liveState,
-          period,
-          curH,
-          curA,
-          clockNum,
-          lockedHtH,
-          lockedHtA,
           prof.bttsBoost,
           prof.drawBoost,
           prof.shShare
         );
+
+        const isWon = isFinished ? resPick.ft === finalScore : null;
 
         return {
           site: prof.site,
@@ -1769,6 +1665,7 @@ async function startServer() {
           winnerPick: resPick.winner,
           bttsPick: resPick.btts,
           note: prof.note,
+          isWon,
         };
       });
 
@@ -1810,6 +1707,9 @@ async function startServer() {
         total: votes.length,
       };
 
+      const correctVotesCount = isFinished ? votes.filter((v) => v.fullTimeScore === finalScore).length : 0;
+      const consensusWon = isFinished && topFt ? topFt.score === finalScore : null;
+
       const payload = {
         matchId: eventId,
         homeName,
@@ -1824,12 +1724,18 @@ async function startServer() {
         votes,
         sources: googleGrounding.sources,
         googleGrounded: googleGrounding.googleGrounded,
+        isFinished,
+        finalScore,
+        consensusWon,
+        correctVotesCount,
         updatedAt: new Date().toISOString(),
         status: 'ok' as const,
-        message: `${votes.length} web models${googleGrounding.googleGrounded ? ' + Google Search' : ''}${hStats.games > 0 ? ` · ${hStats.games + aStats.games} recent matches` : ''}.`,
+        message: isFinished
+          ? `Match finished ${finalScore} · ${correctVotesCount} of ${votes.length} models predicted correctly (${consensusWon ? 'Consensus WON 🎯' : 'Consensus Missed'}).`
+          : `${votes.length} web prediction models locked${googleGrounding.googleGrounded ? ' + Google Search' : ''}${hStats.games > 0 ? ` · ${hStats.games + aStats.games} recent matches` : ''}.`,
       };
 
-      const consensusTtl = liveState === 'in' ? 10_000 : 120_000;
+      const consensusTtl = 43_200_000; // 12 hours fixed stable cache
       consensusCache.set(cacheKey, { expiresAt: Date.now() + consensusTtl, data: payload });
       res.json(payload);
     } catch (err) {

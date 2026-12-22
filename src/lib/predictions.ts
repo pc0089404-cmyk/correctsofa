@@ -332,7 +332,7 @@ export function computeMatchPrediction(match: MatchItem): MatchPrediction {
   const expected2HHome = Math.round(base.lambdaH * 0.56 * 100) / 100;
   const expected2HAway = Math.round(base.lambdaA * 0.56 * 100) / 100;
 
-  // Pre-match anchor so live HT scores don't wipe out a realistic 2-1 FT prediction
+  // Fixed pre-match score matrix & options
   const preFtMatrix = buildScoreMatrix(base.lambdaH, base.lambdaA, 5);
   const preFtOptions = topScoresFromMatrix(preFtMatrix, 0, 0, 8);
   const preHeadlineFt = pickCoherentFullTime(
@@ -346,141 +346,53 @@ export function computeMatchPrediction(match: MatchItem): MatchPrediction {
     base.lambdaA
   );
 
-  let isLiveAdjusted = false;
-  let modelSource: MatchPrediction['modelSource'] = base.modelSource;
-  let lockedFirstHalf: string | null = null;
-  let lockedHtH: number | null = null;
-  let lockedHtA: number | null = null;
-
-  let fhMatrix = buildScoreMatrix(expected1HHome, expected1HAway, 3);
-  let shMatrix = buildScoreMatrix(expected2HHome, expected2HAway, 3);
-  let ftMatrix = preFtMatrix;
-
-  let ftOffsetH = 0;
-  let ftOffsetA = 0;
-  let shOffsetH = 0;
-  let shOffsetA = 0;
-  let liveRemH = base.lambdaH;
-  let liveRemA = base.lambdaA;
-
-  if (match.state === 'in') {
-    isLiveAdjusted = true;
-    modelSource = 'Live In-Play Model';
-    const minute = parseElapsedMinute(match.displayClock, match.shortDetail, match.period);
-    const isHalftime = match.shortDetail.toUpperCase().includes('HT') || match.statusName.includes('HALFTIME');
-    const currentH = match.home.score;
-    const currentA = match.away.score;
-    ftOffsetH = currentH;
-    ftOffsetA = currentA;
-
-    if (isHalftime || minute >= 45 || match.period >= 2) {
-      const h1H = match.home.firstHalfScore ?? (isHalftime ? currentH : Math.min(currentH, Math.round(expected1HHome)));
-      const h1A = match.away.firstHalfScore ?? (isHalftime ? currentA : Math.min(currentA, Math.round(expected1HAway)));
-      lockedHtH = h1H;
-      lockedHtA = h1A;
-      lockedFirstHalf = `${h1H} - ${h1A}`;
-
-      const remFraction = Math.max(0.1, Math.min(1, (90 - (isHalftime ? 45 : minute)) / 45));
-      liveRemH = expected2HHome * remFraction;
-      liveRemA = expected2HAway * remFraction;
-
-      shOffsetH = Math.max(0, currentH - h1H);
-      shOffsetA = Math.max(0, currentA - h1A);
-
-      shMatrix = buildScoreMatrix(liveRemH, liveRemA, 3);
-      ftMatrix = buildScoreMatrix(liveRemH, liveRemA, 4);
-      fhMatrix = [[0]];
-    } else {
-      const rem1H = Math.max(0.1, (45 - minute) / 45);
-      const remTotal = Math.max(0.18, (90 - minute) / 90);
-      liveRemH = base.lambdaH * remTotal;
-      liveRemA = base.lambdaA * remTotal;
-      fhMatrix = buildScoreMatrix(expected1HHome * rem1H, expected1HAway * rem1H, 3);
-      ftMatrix = buildScoreMatrix(liveRemH, liveRemA, 4);
-    }
-  } else if (match.state === 'post' && match.home.firstHalfScore !== null && match.away.firstHalfScore !== null) {
-    lockedHtH = match.home.firstHalfScore;
-    lockedHtA = match.away.firstHalfScore;
-    lockedFirstHalf = `${match.home.firstHalfScore} - ${match.away.firstHalfScore}`;
-  }
-
-  const rawFullTimeOptions = topScoresFromMatrix(ftMatrix, ftOffsetH, ftOffsetA, 8);
-  const fullTimePick = pickCoherentFullTime(
-    base.lambdaH,
-    base.lambdaA,
-    rawFullTimeOptions,
-    match.state === 'in',
-    ftOffsetH,
-    ftOffsetA,
-    liveRemH,
-    liveRemA,
-    preHeadlineFt
-  );
-
-  // Put headline coherent FT pick first in options list
+  const fullTimePick = preHeadlineFt;
   const fullTimeOptions: ScoreOption[] = [
     fullTimePick,
-    ...rawFullTimeOptions.filter((o) => o.label !== fullTimePick.label),
+    ...preFtOptions.filter((o) => o.label !== fullTimePick.label),
   ].slice(0, 6);
 
-  const rawFhOptions = lockedFirstHalf
-    ? [
-        {
-          home: lockedHtH ?? match.home.score,
-          away: lockedHtA ?? match.away.score,
-          label: lockedFirstHalf,
-          probability: 100,
-        },
-        ...topScoresFromMatrix(buildScoreMatrix(expected1HHome, expected1HAway, 3), 0, 0, 3),
-      ]
-    : topScoresFromMatrix(
-        fhMatrix,
-        match.state === 'in' && match.period === 1 ? match.home.score : 0,
-        match.state === 'in' && match.period === 1 ? match.away.score : 0,
-        4
-      );
+  const fhMatrix = buildScoreMatrix(expected1HHome, expected1HAway, 3);
+  const shMatrix = buildScoreMatrix(expected2HHome, expected2HAway, 3);
 
-  const rawShOptions = topScoresFromMatrix(shMatrix, shOffsetH, shOffsetA, 4);
+  // Split FT score coherently into realistic 1H + 2H = FT so halves always match the prediction
+  const split = splitIntoHalves(fullTimePick.home, fullTimePick.away, match.id);
+  const htProb = Math.max(16, Math.round(poissonProb(expected1HHome, split.htH) * poissonProb(expected1HAway, split.htA) * 1000) / 10);
+  const shProb = Math.max(16, Math.round(poissonProb(expected2HHome, split.shH) * poissonProb(expected2HAway, split.shA) * 1000) / 10);
 
-  let firstHalfPick = rawFhOptions[0];
-  let secondHalfPick = rawShOptions[0];
+  const firstHalfPick: ScoreOption = {
+    home: split.htH,
+    away: split.htA,
+    label: `${split.htH} - ${split.htA}`,
+    probability: htProb,
+  };
 
-  if (match.state === 'in' && lockedHtH !== null && lockedHtA !== null) {
-    // Coherent 2nd Half = FT Pick - Locked 1st Half (e.g. 1-0 HT + 1-1 2H = 2-1 FT!)
-    const rem2hH = Math.max(shOffsetH, fullTimePick.home - lockedHtH);
-    const rem2hA = Math.max(shOffsetA, fullTimePick.away - lockedHtA);
-    const shProb = rawShOptions.find((o) => o.home === rem2hH && o.away === rem2hA)?.probability
-      ?? Math.max(12, Math.round(poissonProb(liveRemH, Math.max(0, rem2hH - shOffsetH)) * poissonProb(liveRemA, Math.max(0, rem2hA - shOffsetA)) * 1000) / 10);
-    secondHalfPick = { home: rem2hH, away: rem2hA, label: `${rem2hH} - ${rem2hA}`, probability: shProb };
-  } else if (!lockedFirstHalf) {
-    const split = match.state === 'in'
-      ? {
-          htH: Math.max(match.home.score, Math.min(fullTimePick.home, Math.round(fullTimePick.home * 0.44))),
-          htA: Math.max(match.away.score, Math.min(fullTimePick.away, Math.round(fullTimePick.away * 0.44))),
-          shH: 0,
-          shA: 0,
-        }
-      : splitIntoHalves(fullTimePick.home, fullTimePick.away, match.id);
-    split.shH = Math.max(0, fullTimePick.home - split.htH);
-    split.shA = Math.max(0, fullTimePick.away - split.htA);
+  const secondHalfPick: ScoreOption = {
+    home: split.shH,
+    away: split.shA,
+    label: `${split.shH} - ${split.shA}`,
+    probability: shProb,
+  };
 
-    const htProb = rawFhOptions.find((o) => o.home === split.htH && o.away === split.htA)?.probability
-      ?? Math.max(14.5, Math.round(poissonProb(expected1HHome, split.htH) * poissonProb(expected1HAway, split.htA) * 1000) / 10);
-    const shProb = rawShOptions.find((o) => o.home === split.shH && o.away === split.shA)?.probability
-      ?? Math.max(14.0, Math.round(poissonProb(expected2HHome, split.shH) * poissonProb(expected2HAway, split.shA) * 1000) / 10);
+  const rawFhOptions = topScoresFromMatrix(fhMatrix, 0, 0, 4);
+  const rawShOptions = topScoresFromMatrix(shMatrix, 0, 0, 4);
 
-    firstHalfPick = { home: split.htH, away: split.htA, label: `${split.htH} - ${split.htA}`, probability: htProb };
-    secondHalfPick = { home: split.shH, away: split.shA, label: `${split.shH} - ${split.shA}`, probability: shProb };
-  }
-
-  const firstHalfOptions: ScoreOption[] = lockedFirstHalf
-    ? rawFhOptions
-    : [firstHalfPick, ...rawFhOptions.filter((o) => o.label !== firstHalfPick.label)].slice(0, 4);
+  const firstHalfOptions: ScoreOption[] = [
+    firstHalfPick,
+    ...rawFhOptions.filter((o) => o.label !== firstHalfPick.label),
+  ].slice(0, 4);
 
   const secondHalfOptions: ScoreOption[] = [
     secondHalfPick,
     ...rawShOptions.filter((o) => o.label !== secondHalfPick.label),
   ].slice(0, 4);
+
+  const ftMatrix = preFtMatrix;
+  const ftOffsetH = 0;
+  const ftOffsetA = 0;
+  const isLiveAdjusted = false;
+  const modelSource: MatchPrediction['modelSource'] = base.modelSource;
+  const lockedFirstHalf: string | null = null;
 
   // Full match probabilities from base full-time matrix
   let probHomeWin = 0;
@@ -534,9 +446,6 @@ export function computeMatchPrediction(match: MatchItem): MatchPrediction {
   const probHomeDnb = Math.round((probHomeWin / dnbTotal) * 100);
   const probAwayDnb = Math.max(0, 100 - probHomeDnb);
 
-  // Include ALREADY-SCORED 1H goals when match is live in Period 1!
-  const fhLiveOffset =
-    match.state === 'in' && match.period === 1 ? match.home.score + match.away.score : 0;
   let p1H00 = 0;
   let p1HUnder15 = 0;
   let fhSum = 0;
@@ -544,28 +453,14 @@ export function computeMatchPrediction(match: MatchItem): MatchPrediction {
     for (let a = 0; a < fhMatrix[h].length; a++) {
       const p = fhMatrix[h][a];
       fhSum += p;
-      const tot1H = h + a + fhLiveOffset;
+      const tot1H = h + a;
       if (tot1H === 0) p1H00 += p;
       if (tot1H <= 1) p1HUnder15 += p;
     }
   }
   const fhNorm = fhSum > 0 ? fhSum : 1;
-  const prob1HOver05 = lockedFirstHalf
-    ? (() => {
-        const [lh, la] = lockedFirstHalf.split('-').map((s) => Number.parseInt(s.trim(), 10));
-        return lh + la >= 1 ? 100 : 0;
-      })()
-    : fhLiveOffset >= 1
-      ? 100
-      : Math.round((1 - p1H00 / fhNorm) * 100);
-  const prob1HOver15 = lockedFirstHalf
-    ? (() => {
-        const [lh, la] = lockedFirstHalf.split('-').map((s) => Number.parseInt(s.trim(), 10));
-        return lh + la >= 2 ? 100 : 0;
-      })()
-    : fhLiveOffset >= 2
-      ? 100
-      : Math.round((1 - p1HUnder15 / fhNorm) * 100);
+  const prob1HOver05 = Math.round((1 - p1H00 / fhNorm) * 100);
+  const prob1HOver15 = Math.round((1 - p1HUnder15 / fhNorm) * 100);
 
   const pO15 = Math.round((probOver15 / norm) * 100);
   const pO25 = Math.round((probOver25 / norm) * 100);
@@ -592,15 +487,10 @@ export function computeMatchPrediction(match: MatchItem): MatchPrediction {
   };
 
   const htCounts = { '1': 0, 'X': 0, '2': 0 };
-  if (lockedFirstHalf) {
-    const [lh, la] = lockedFirstHalf.split('-').map((s) => Number.parseInt(s.trim(), 10));
-    htCounts[lh > la ? '1' : lh === la ? 'X' : '2'] = 1;
-  } else {
-    for (let h = 0; h < fhMatrix.length; h++) {
-      for (let a = 0; a < fhMatrix[h].length; a++) {
-        const key = h > a ? '1' : h === a ? 'X' : '2';
-        htCounts[key] += fhMatrix[h][a] / fhNorm;
-      }
+  for (let h = 0; h < fhMatrix.length; h++) {
+    for (let a = 0; a < fhMatrix[h].length; a++) {
+      const key = h > a ? '1' : h === a ? 'X' : '2';
+      htCounts[key] += fhMatrix[h][a] / fhNorm;
     }
   }
   const ftCounts = { '1': pH / 100, 'X': pD / 100, '2': pA / 100 };

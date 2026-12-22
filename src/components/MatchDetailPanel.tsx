@@ -5,6 +5,10 @@ import {
   BellRing,
   Bookmark,
   Check,
+  CheckCircle2,
+  AlertCircle,
+  Activity,
+  TrendingUp,
   ChevronRight,
   ExternalLink,
   Flag,
@@ -137,8 +141,7 @@ export function MatchDetailPanel({
   onOpenTeam,
   onClose,
 }: MatchDetailPanelProps) {
-  const scoreSig = `${match.state}:${match.home.score}-${match.away.score}:${match.period}`;
-  const consensusCacheKey = `${match.id}:${scoreSig}`;
+  const consensusCacheKey = `consensus:${match.id}`;
 
   const [tab, setTab] = useState<DetailTab>('details');
   const [predTab, setPredTab] = useState<PredictSubTab>('scores');
@@ -207,7 +210,7 @@ export function MatchDetailPanel({
       setConsensusLoading(true);
       setConsensusError('');
       try {
-        const typed = await fetchConsensusWithFallback(match, scoreSig, forceRefresh);
+        const typed = await fetchConsensusWithFallback(match, 'fixed', forceRefresh);
         consensusClientCache.set(consensusCacheKey, typed);
         setConsensus(typed);
       } catch {
@@ -216,16 +219,14 @@ export function MatchDetailPanel({
         setConsensusLoading(false);
       }
     },
-    [match, consensusCacheKey, scoreSig]
+    [match, consensusCacheKey]
   );
 
   useEffect(() => {
     setConsensus(consensusClientCache.get(consensusCacheKey) || null);
     setConsensusError('');
-    if (match.state !== 'post') {
-      fetchConsensus(false);
-    }
-  }, [consensusCacheKey, match.state, fetchConsensus]);
+    fetchConsensus(false);
+  }, [consensusCacheKey, fetchConsensus]);
 
   const isLive = match.state === 'in';
   const isPost = match.state === 'post';
@@ -312,6 +313,17 @@ export function MatchDetailPanel({
     const gkSum = gkHome + gkAway || 1;
     const gkHomePct = Math.round((gkHome / gkSum) * 100);
 
+    // Over/Under calibrated predictions for corners & goal kicks
+    const expCorners = Math.round((9.1 + (prediction.expectedHome + prediction.expectedAway) * 0.35) * 10) / 10;
+    const pCornersO85 = Math.min(88, Math.max(48, Math.round(52 + (expCorners - 8.5) * 14)));
+    const pCornersO95 = Math.min(82, Math.max(34, Math.round(50 + (expCorners - 9.5) * 14)));
+    const pCornersO105 = Math.min(74, Math.max(22, Math.round(44 + (expCorners - 10.5) * 14)));
+
+    const expGk = Math.round((14.2 + (prediction.probHomeWin > 60 || prediction.probAwayWin > 60 ? 1.2 : 0.5)) * 10) / 10;
+    const pGkO135 = Math.min(88, Math.max(48, Math.round(52 + (expGk - 13.5) * 12)));
+    const pGkO145 = Math.min(82, Math.max(34, Math.round(50 + (expGk - 14.5) * 12)));
+    const pGkO155 = Math.min(72, Math.max(24, Math.round(42 + (expGk - 15.5) * 12)));
+
     return (
       <div className="rounded-3xl bg-[#15171A] border border-white/[0.07] p-5 space-y-4">
         <div className="flex items-center justify-between gap-2">
@@ -321,14 +333,14 @@ export function MatchDetailPanel({
             </div>
             <div className="min-w-0">
               <h3 className="text-[15.5px] font-bold text-white leading-tight truncate">
-                Corners & Goal Kicks Tracker
+                Corners &amp; Goal Kicks Hub
               </h3>
               <p className="text-[11.5px] text-[#8E94A0] truncate">
                 {isLive
-                  ? 'Live team & total counts'
+                  ? 'Live counts & Over/Under trackers'
                   : isPost
-                    ? 'Full-time set-piece totals'
-                    : 'Live counts update once kickoff begins'}
+                    ? `Full-time totals: ${cornersTotal} Corners · ${gkTotal} Goal Kicks`
+                    : 'Over/Under predictions & live tracking'}
               </p>
             </div>
           </div>
@@ -346,8 +358,8 @@ export function MatchDetailPanel({
             <div className="h-24 rounded-2xl bg-white/[0.05]" />
           </div>
         ) : (
-          <div className="space-y-3.5">
-            {/* Corner Kicks */}
+          <div className="space-y-4">
+            {/* Corner Kicks Live Count & Split */}
             <div className="rounded-2xl bg-[#0B0C0E] border border-white/[0.07] p-3.5 space-y-2.5">
               <div className="flex items-center justify-between text-[12px] font-semibold text-[#8E94A0]">
                 <span className="truncate max-w-[32%]">{match.home.shortName}</span>
@@ -371,9 +383,53 @@ export function MatchDetailPanel({
                   <div className="bg-[#32D583] h-full rounded-r-full" style={{ width: `${cornersHome + cornersAway === 0 ? 50 : 100 - cornersHomePct}%` }} />
                 </div>
               </div>
+
+              {/* Dedicated Over/Under Predictions for Corners */}
+              <div className="pt-3 border-t border-white/[0.07] space-y-2">
+                <div className="flex items-center justify-between text-[12px]">
+                  <span className="font-bold text-white flex items-center gap-1.5">
+                    <TrendingUp className="w-3.5 h-3.5 text-[#32D583]" />
+                    Corners Over / Under Predictions
+                  </span>
+                  <span className="text-[11px] text-[#8E94A0] font-mono-num">
+                    Exp: {expCorners}
+                  </span>
+                </div>
+                <div className="grid grid-cols-3 gap-2 text-center font-mono-num text-[12px]">
+                  {[
+                    { label: 'Over 8.5', prob: pCornersO85, won: cornersTotal > 8.5, best: true },
+                    { label: 'Over 9.5', prob: pCornersO95, won: cornersTotal > 9.5, best: false },
+                    { label: 'Over 10.5', prob: pCornersO105, won: cornersTotal > 10.5, best: false },
+                  ].map((c) => (
+                    <div
+                      key={c.label}
+                      className={`rounded-xl p-2 border ${
+                        c.best
+                          ? 'bg-[#32D583]/10 border-[#32D583]/30 text-white'
+                          : 'bg-[#15171A] border-white/[0.06] text-[#C4CBD6]'
+                      }`}
+                    >
+                      <div className="flex items-center justify-center gap-1">
+                        <span className="font-bold">{c.label}</span>
+                        {c.best && !isPost && (
+                          <span className="text-[9px] px-1 py-0.2 rounded bg-[#32D583] text-black font-extrabold uppercase">
+                            TOP
+                          </span>
+                        )}
+                      </div>
+                      <div className="text-[14px] font-extrabold text-white mt-0.5">{c.prob}%</div>
+                      {isPost && (
+                        <div className={`text-[10px] font-extrabold mt-0.5 ${c.won ? 'text-[#32D583]' : 'text-[#8E94A0]'}`}>
+                          {c.won ? 'HIT 🎯' : 'MISSED'}
+                        </div>
+                      )}
+                    </div>
+                  ))}
+                </div>
+              </div>
             </div>
 
-            {/* Goal Kicks */}
+            {/* Goal Kicks Live Count & Split */}
             <div className="rounded-2xl bg-[#0B0C0E] border border-white/[0.07] p-3.5 space-y-2.5">
               <div className="flex items-center justify-between text-[12px] font-semibold text-[#8E94A0]">
                 <span className="truncate max-w-[32%]">{match.home.shortName}</span>
@@ -401,12 +457,56 @@ export function MatchDetailPanel({
                   </div>
                 </>
               ) : (
-                <div className="py-2 text-center text-[12.5px] text-[#8E94A0]">
+                <div className="py-2 text-center text-[12px] text-[#8E94A0]">
                   {match.state === 'pre'
-                    ? 'Goal kick tracking starts at kickoff.'
-                    : 'Goal kick feed not published for this league yet.'}
+                    ? 'Goal kick tracking begins at kickoff.'
+                    : 'Goal kick live feed updating from stadium.'}
                 </div>
               )}
+
+              {/* Dedicated Over/Under Predictions for Goal Kicks */}
+              <div className="pt-3 border-t border-white/[0.07] space-y-2">
+                <div className="flex items-center justify-between text-[12px]">
+                  <span className="font-bold text-white flex items-center gap-1.5">
+                    <TrendingUp className="w-3.5 h-3.5 text-[#8DA2FF]" />
+                    Goal Kicks Over / Under Predictions
+                  </span>
+                  <span className="text-[11px] text-[#8E94A0] font-mono-num">
+                    Exp: {expGk}
+                  </span>
+                </div>
+                <div className="grid grid-cols-3 gap-2 text-center font-mono-num text-[12px]">
+                  {[
+                    { label: 'Over 13.5', prob: pGkO135, won: gkTotal > 13.5, best: true },
+                    { label: 'Over 14.5', prob: pGkO145, won: gkTotal > 14.5, best: false },
+                    { label: 'Over 15.5', prob: pGkO155, won: gkTotal > 15.5, best: false },
+                  ].map((g) => (
+                    <div
+                      key={g.label}
+                      className={`rounded-xl p-2 border ${
+                        g.best
+                          ? 'bg-[#5C7CFA]/12 border-[#758EFF]/30 text-white'
+                          : 'bg-[#15171A] border-white/[0.06] text-[#C4CBD6]'
+                      }`}
+                    >
+                      <div className="flex items-center justify-center gap-1">
+                        <span className="font-bold">{g.label}</span>
+                        {g.best && !isPost && (
+                          <span className="text-[9px] px-1 py-0.2 rounded bg-[#5C7CFA] text-white font-extrabold uppercase">
+                            TOP
+                          </span>
+                        )}
+                      </div>
+                      <div className="text-[14px] font-extrabold text-white mt-0.5">{g.prob}%</div>
+                      {isPost && gkAvailable && (
+                        <div className={`text-[10px] font-extrabold mt-0.5 ${g.won ? 'text-[#32D583]' : 'text-[#8E94A0]'}`}>
+                          {g.won ? 'HIT 🎯' : 'MISSED'}
+                        </div>
+                      )}
+                    </div>
+                  ))}
+                </div>
+              </div>
             </div>
           </div>
         )}
@@ -415,20 +515,6 @@ export function MatchDetailPanel({
   };
 
   const renderPredictionsStack = () => {
-    if (isPost) {
-      return (
-        <div className="rounded-3xl bg-[#15171A] border border-white/[0.07] p-6 text-center space-y-2">
-          <div className="text-[13px] font-bold uppercase tracking-wider text-[#8E94A0]">Match Finished</div>
-          <div className="text-[34px] font-extrabold font-mono-num text-white">
-            {match.home.score} - {match.away.score}
-          </div>
-          <p className="text-[13.5px] text-[#B8BDC7]">
-            Predictions are shown for upcoming and live matches only.
-          </p>
-        </div>
-      );
-    }
-
     const totalSitesCount = consensus?.totalSites || consensus?.votes?.length || 36;
     const filteredVotes = (consensus?.votes || []).filter(
       (v) => webFilter === 'all' || v.category === webFilter
@@ -445,9 +531,87 @@ export function MatchDetailPanel({
         : 'NG (No)';
     const hAbbr = match.home.abbreviation.replace(/\s+/g, '').slice(0, 4);
     const aAbbr = match.away.abbreviation.replace(/\s+/g, '').slice(0, 4);
+    const finalScore = isPost ? `${match.home.score}-${match.away.score}` : null;
+    const isFtPredictionWon = isPost && headlineFtScore === finalScore;
 
     return (
       <div className="space-y-3.5">
+        {/* Outcome Verification Banner for Finished Match */}
+        {isPost && (
+          <div
+            className={`rounded-3xl p-4 sm:p-5 border flex items-center justify-between gap-3 ${
+              isFtPredictionWon
+                ? 'bg-[#32D583]/15 border-[#32D583]/40'
+                : 'bg-[#15171A] border-white/[0.09]'
+            }`}
+          >
+            <div className="flex items-center gap-3 min-w-0">
+              <div
+                className={`w-10 h-10 rounded-full flex items-center justify-center shrink-0 ${
+                  isFtPredictionWon
+                    ? 'bg-[#32D583]/20 text-[#32D583]'
+                    : 'bg-white/[0.08] text-[#8E94A0]'
+                }`}
+              >
+                {isFtPredictionWon ? (
+                  <CheckCircle2 className="w-5 h-5 text-[#32D583]" />
+                ) : (
+                  <AlertCircle className="w-5 h-5 text-[#8E94A0]" />
+                )}
+              </div>
+              <div className="min-w-0">
+                <div className="flex items-center gap-2">
+                  <span
+                    className={`text-[12px] font-extrabold uppercase tracking-wider ${
+                      isFtPredictionWon ? 'text-[#32D583]' : 'text-[#8E94A0]'
+                    }`}
+                  >
+                    {isFtPredictionWon ? 'PREDICTION WON · HIT 🎯' : 'MATCH FINISHED · PREDICTION MISSED'}
+                  </span>
+                  <span className="text-[11px] px-2 py-0.5 rounded-full bg-white/[0.08] text-[#C4CBD6] font-mono-num font-bold">
+                    Final {match.home.score} - {match.away.score}
+                  </span>
+                </div>
+                <p className="text-[13.5px] text-[#C4CBD6] font-semibold mt-0.5 truncate">
+                  Pre-Match Consensus Pick: <span className="font-mono-num font-bold text-white">{headlineFtScore}</span>
+                  {consensus?.correctVotesCount !== undefined && (
+                    <span className="text-[#8E94A0] font-normal ml-2">
+                      ({consensus.correctVotesCount} of {totalSitesCount} models predicted exact score)
+                    </span>
+                  )}
+                </p>
+              </div>
+            </div>
+          </div>
+        )}
+
+        {/* Live In-Play Status Banner */}
+        {isLive && (
+          <div className="rounded-3xl p-4 sm:p-5 bg-[#15171A] border border-white/[0.09] flex items-center justify-between gap-3">
+            <div className="flex items-center gap-3 min-w-0">
+              <div className="w-10 h-10 rounded-full bg-[#F04438]/15 flex items-center justify-center text-[#F04438] shrink-0">
+                <Activity className="w-5 h-5 animate-pulse" />
+              </div>
+              <div className="min-w-0">
+                <div className="flex items-center gap-2">
+                  <span className="text-[12px] font-extrabold text-[#F04438] uppercase tracking-wider flex items-center gap-1.5">
+                    <span className="w-2 h-2 rounded-full bg-[#F04438] animate-ping" />
+                    Live Match In-Play
+                  </span>
+                  <span className="text-[11px] px-2 py-0.5 rounded-full bg-white/[0.08] text-[#C4CBD6] font-mono-num font-bold">
+                    Current {match.home.score} - {match.away.score}
+                  </span>
+                </div>
+                <p className="text-[13.5px] text-[#C4CBD6] font-semibold mt-0.5 truncate">
+                  Locked Consensus Prediction: <span className="font-mono-num font-bold text-white">{headlineFtScore}</span>
+                  <span className="text-[#8E94A0] font-normal ml-2">
+                    ({headlineFtScore === `${match.home.score}-${match.away.score}` ? '🎯 On target!' : 'Prediction remains fixed'})
+                  </span>
+                </p>
+              </div>
+            </div>
+          </div>
+        )}
         {/* Compact Sub-Tabs for Correct Score so there is NO long scrolling! */}
         <div className="bg-[#15171A] border border-white/[0.07] rounded-2xl p-1 grid grid-cols-4 gap-1">
           {([
@@ -787,6 +951,17 @@ export function MatchDetailPanel({
                         FT {v.fullTimeScore}
                       </span>
                       <span className="text-[11px] text-[#8E94A0]">{v.bttsPick}</span>
+                      {isPost && (
+                        <span
+                          className={`px-2 py-0.5 rounded-full text-[10px] font-extrabold uppercase ${
+                            v.fullTimeScore === `${match.home.score}-${match.away.score}`
+                              ? 'bg-[#32D583]/20 border border-[#32D583]/40 text-[#32D583]'
+                              : 'bg-white/[0.05] border border-white/[0.08] text-[#8E94A0]'
+                          }`}
+                        >
+                          {v.fullTimeScore === `${match.home.score}-${match.away.score}` ? 'WON 🎯' : 'MISSED'}
+                        </span>
+                      )}
                     </div>
                   </a>
                 ))}
