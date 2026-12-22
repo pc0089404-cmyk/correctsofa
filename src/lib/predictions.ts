@@ -214,26 +214,76 @@ function pickCoherentFullTime(
   lambdaA: number,
   fullTimeOptions: ScoreOption[],
   isLive: boolean,
-  offsetH: number,
-  offsetA: number
+  curH: number,
+  curA: number,
+  remH: number,
+  remA: number,
+  preHeadline?: ScoreOption
 ): ScoreOption {
-  if (isLive) return fullTimeOptions[0];
-  const edge = lambdaH - lambdaA;
+  if (!isLive) {
+    const edge = lambdaH - lambdaA;
+    // Calibrate options with realistic goal-share weighting (prevents naive Poisson 1-0 / 0-0 bias)
+    const weighted = fullTimeOptions
+      .map((opt) => {
+        let w = opt.probability;
+        const tot = opt.home + opt.away;
+        if (lambdaH + lambdaA >= 2.3 && tot === 0) w *= 0.55;
+        if (lambdaH >= 0.9 && lambdaA >= 0.72 && opt.home >= 1 && opt.away >= 1) {
+          w *= 1.24; // Both sides carry real xG -> favor BTTS scorelines like 2-1 / 1-1 / 1-2
+        }
+        if (edge >= 0.4 && opt.home <= opt.away) w *= 0.5;
+        if (edge <= -0.4 && opt.away <= opt.home) w *= 0.5;
+        return { opt, w };
+      })
+      .sort((a, b) => b.w - a.w);
 
-  // Pick the highest-probability realistic Poisson score consistent with win edge
-  const sorted = [...fullTimeOptions];
-  if (edge >= 0.4) {
-    const homeWins = sorted.filter((o) => o.home > o.away);
-    if (homeWins.length) return homeWins[0];
-  } else if (edge <= -0.4) {
-    const awayWins = sorted.filter((o) => o.away > o.home);
-    if (awayWins.length) return awayWins[0];
+    if (weighted.length > 0) return weighted[0].opt;
+    const h = Math.min(5, Math.max(0, Math.round(lambdaH)));
+    const a = Math.min(5, Math.max(0, Math.round(lambdaA)));
+    return fullTimeOptions.find((o) => o.home === h && o.away === a) || fullTimeOptions[0];
   }
 
-  const h = Math.min(5, Math.max(0, Math.round(lambdaH))) + offsetH;
-  const a = Math.min(5, Math.max(0, Math.round(lambdaA))) + offsetA;
-  const matchOpt = sorted.find((o) => o.home === h && o.away === a);
-  return matchOpt || sorted[0];
+  // Live In-Play: prevent collapsing pre-match 2-1 down to 1-0 at HT simply because P(0,0) > P(1,1)!
+  const remTotal = Math.max(0, remH + remA);
+  const probMoreGoals = 1 - Math.exp(-remTotal);
+
+  if (probMoreGoals >= 0.54) {
+    // Still >=54% chance of at least 1 more goal (e.g. Half-Time or early 2nd half)
+    const expFinalH = curH + remH;
+    const expFinalA = curA + remA;
+
+    // Prefer original pre-match anchor if still reachable and consistent with remaining xG
+    if (
+      preHeadline &&
+      preHeadline.home >= curH &&
+      preHeadline.away >= curA &&
+      preHeadline.home + preHeadline.away > curH + curA
+    ) {
+      const distPre =
+        Math.abs(preHeadline.home - expFinalH) + Math.abs(preHeadline.away - expFinalA);
+      if (distPre <= 1.25) {
+        const anchorMatch = fullTimeOptions.find(
+          (o) => o.home === preHeadline.home && o.away === preHeadline.away
+        );
+        if (anchorMatch) return anchorMatch;
+        return {
+          home: preHeadline.home,
+          away: preHeadline.away,
+          label: `${preHeadline.home} - ${preHeadline.away}`,
+          probability: Math.max(12, Math.round(poissonProb(remH, preHeadline.home - curH) * poissonProb(remA, preHeadline.away - curA) * 1000) / 10),
+        };
+      }
+    }
+
+    const withMoreGoals = fullTimeOptions.filter(
+      (o) => o.home >= curH && o.away >= curA && o.home + o.away > curH + curA
+    );
+    if (withMoreGoals.length > 0) {
+      return withMoreGoals[0];
+    }
+  }
+
+  return fullTimeOptions[0];
 }
 
 /**
@@ -282,18 +332,36 @@ export function computeMatchPrediction(match: MatchItem): MatchPrediction {
   const expected2HHome = Math.round(base.lambdaH * 0.56 * 100) / 100;
   const expected2HAway = Math.round(base.lambdaA * 0.56 * 100) / 100;
 
+  // Pre-match anchor so live HT scores don't wipe out a realistic 2-1 FT prediction
+  const preFtMatrix = buildScoreMatrix(base.lambdaH, base.lambdaA, 5);
+  const preFtOptions = topScoresFromMatrix(preFtMatrix, 0, 0, 8);
+  const preHeadlineFt = pickCoherentFullTime(
+    base.lambdaH,
+    base.lambdaA,
+    preFtOptions,
+    false,
+    0,
+    0,
+    base.lambdaH,
+    base.lambdaA
+  );
+
   let isLiveAdjusted = false;
   let modelSource: MatchPrediction['modelSource'] = base.modelSource;
   let lockedFirstHalf: string | null = null;
+  let lockedHtH: number | null = null;
+  let lockedHtA: number | null = null;
 
   let fhMatrix = buildScoreMatrix(expected1HHome, expected1HAway, 3);
   let shMatrix = buildScoreMatrix(expected2HHome, expected2HAway, 3);
-  let ftMatrix = buildScoreMatrix(base.lambdaH, base.lambdaA, 5);
+  let ftMatrix = preFtMatrix;
 
   let ftOffsetH = 0;
   let ftOffsetA = 0;
   let shOffsetH = 0;
   let shOffsetA = 0;
+  let liveRemH = base.lambdaH;
+  let liveRemA = base.lambdaA;
 
   if (match.state === 'in') {
     isLiveAdjusted = true;
@@ -308,36 +376,45 @@ export function computeMatchPrediction(match: MatchItem): MatchPrediction {
     if (isHalftime || minute >= 45 || match.period >= 2) {
       const h1H = match.home.firstHalfScore ?? (isHalftime ? currentH : Math.min(currentH, Math.round(expected1HHome)));
       const h1A = match.away.firstHalfScore ?? (isHalftime ? currentA : Math.min(currentA, Math.round(expected1HAway)));
+      lockedHtH = h1H;
+      lockedHtA = h1A;
       lockedFirstHalf = `${h1H} - ${h1A}`;
 
-      const remFraction = Math.max(0.12, Math.min(1, (90 - minute) / 45));
-      const remH = expected2HHome * remFraction;
-      const remA = expected2HAway * remFraction;
+      const remFraction = Math.max(0.1, Math.min(1, (90 - (isHalftime ? 45 : minute)) / 45));
+      liveRemH = expected2HHome * remFraction;
+      liveRemA = expected2HAway * remFraction;
 
       shOffsetH = Math.max(0, currentH - h1H);
       shOffsetA = Math.max(0, currentA - h1A);
 
-      shMatrix = buildScoreMatrix(remH, remA, 3);
-      ftMatrix = buildScoreMatrix(remH, remA, 4);
+      shMatrix = buildScoreMatrix(liveRemH, liveRemA, 3);
+      ftMatrix = buildScoreMatrix(liveRemH, liveRemA, 4);
       fhMatrix = [[0]];
     } else {
       const rem1H = Math.max(0.1, (45 - minute) / 45);
       const remTotal = Math.max(0.18, (90 - minute) / 90);
+      liveRemH = base.lambdaH * remTotal;
+      liveRemA = base.lambdaA * remTotal;
       fhMatrix = buildScoreMatrix(expected1HHome * rem1H, expected1HAway * rem1H, 3);
-      ftMatrix = buildScoreMatrix(base.lambdaH * remTotal, base.lambdaA * remTotal, 4);
+      ftMatrix = buildScoreMatrix(liveRemH, liveRemA, 4);
     }
   } else if (match.state === 'post' && match.home.firstHalfScore !== null && match.away.firstHalfScore !== null) {
+    lockedHtH = match.home.firstHalfScore;
+    lockedHtA = match.away.firstHalfScore;
     lockedFirstHalf = `${match.home.firstHalfScore} - ${match.away.firstHalfScore}`;
   }
 
-  const rawFullTimeOptions = topScoresFromMatrix(ftMatrix, ftOffsetH, ftOffsetA, 6);
+  const rawFullTimeOptions = topScoresFromMatrix(ftMatrix, ftOffsetH, ftOffsetA, 8);
   const fullTimePick = pickCoherentFullTime(
     base.lambdaH,
     base.lambdaA,
     rawFullTimeOptions,
     match.state === 'in',
     ftOffsetH,
-    ftOffsetA
+    ftOffsetA,
+    liveRemH,
+    liveRemA,
+    preHeadlineFt
   );
 
   // Put headline coherent FT pick first in options list
@@ -349,8 +426,8 @@ export function computeMatchPrediction(match: MatchItem): MatchPrediction {
   const rawFhOptions = lockedFirstHalf
     ? [
         {
-          home: match.home.firstHalfScore ?? match.home.score,
-          away: match.away.firstHalfScore ?? match.away.score,
+          home: lockedHtH ?? match.home.score,
+          away: lockedHtA ?? match.away.score,
           label: lockedFirstHalf,
           probability: 100,
         },
@@ -368,8 +445,25 @@ export function computeMatchPrediction(match: MatchItem): MatchPrediction {
   let firstHalfPick = rawFhOptions[0];
   let secondHalfPick = rawShOptions[0];
 
-  if (!lockedFirstHalf && match.state !== 'in') {
-    const split = splitIntoHalves(fullTimePick.home, fullTimePick.away, match.id);
+  if (match.state === 'in' && lockedHtH !== null && lockedHtA !== null) {
+    // Coherent 2nd Half = FT Pick - Locked 1st Half (e.g. 1-0 HT + 1-1 2H = 2-1 FT!)
+    const rem2hH = Math.max(shOffsetH, fullTimePick.home - lockedHtH);
+    const rem2hA = Math.max(shOffsetA, fullTimePick.away - lockedHtA);
+    const shProb = rawShOptions.find((o) => o.home === rem2hH && o.away === rem2hA)?.probability
+      ?? Math.max(12, Math.round(poissonProb(liveRemH, Math.max(0, rem2hH - shOffsetH)) * poissonProb(liveRemA, Math.max(0, rem2hA - shOffsetA)) * 1000) / 10);
+    secondHalfPick = { home: rem2hH, away: rem2hA, label: `${rem2hH} - ${rem2hA}`, probability: shProb };
+  } else if (!lockedFirstHalf) {
+    const split = match.state === 'in'
+      ? {
+          htH: Math.max(match.home.score, Math.min(fullTimePick.home, Math.round(fullTimePick.home * 0.44))),
+          htA: Math.max(match.away.score, Math.min(fullTimePick.away, Math.round(fullTimePick.away * 0.44))),
+          shH: 0,
+          shA: 0,
+        }
+      : splitIntoHalves(fullTimePick.home, fullTimePick.away, match.id);
+    split.shH = Math.max(0, fullTimePick.home - split.htH);
+    split.shA = Math.max(0, fullTimePick.away - split.htA);
+
     const htProb = rawFhOptions.find((o) => o.home === split.htH && o.away === split.htA)?.probability
       ?? Math.max(14.5, Math.round(poissonProb(expected1HHome, split.htH) * poissonProb(expected1HAway, split.htA) * 1000) / 10);
     const shProb = rawShOptions.find((o) => o.home === split.shH && o.away === split.shA)?.probability
@@ -383,9 +477,10 @@ export function computeMatchPrediction(match: MatchItem): MatchPrediction {
     ? rawFhOptions
     : [firstHalfPick, ...rawFhOptions.filter((o) => o.label !== firstHalfPick.label)].slice(0, 4);
 
-  const secondHalfOptions: ScoreOption[] = match.state === 'in'
-    ? rawShOptions
-    : [secondHalfPick, ...rawShOptions.filter((o) => o.label !== secondHalfPick.label)].slice(0, 4);
+  const secondHalfOptions: ScoreOption[] = [
+    secondHalfPick,
+    ...rawShOptions.filter((o) => o.label !== secondHalfPick.label),
+  ].slice(0, 4);
 
   // Full match probabilities from base full-time matrix
   let probHomeWin = 0;

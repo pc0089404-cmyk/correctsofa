@@ -66,7 +66,6 @@ import { PredictionsHubView } from './components/PredictionsHubView';
 import { TeamProfileView } from './components/TeamProfileView';
 import { TeamCrest } from './components/TeamCrest';
 import { ProfileSettingsView } from './components/ProfileSettingsView';
-import { apiFetch } from './lib/api';
 import { clearSavedAccessToken, loadSavedAccessToken, saveAccessToken } from './lib/accessStorage';
 
 type PageTab = 'scores' | 'predictions' | 'alerts' | 'slips' | 'standings' | 'auth' | 'profile';
@@ -116,7 +115,7 @@ export default function App() {
 
     const checkAccess = async (attempt = 0) => {
       try {
-        const res = await apiFetch('/api/access/check', {
+        const res = await fetch('/api/access/check', {
           headers: { Authorization: `Bearer ${savedToken}` },
         });
         if (!res.ok) throw new Error('status_' + res.status);
@@ -380,7 +379,7 @@ export default function App() {
       }
 
       try {
-        const res = await apiFetch(`/api/matches?date=${targetCompact}&league=all`);
+        const res = await fetch(`/api/matches?date=${targetCompact}&league=all`, { cache: 'no-store' });
         const data = await res.json();
         if (!res.ok) {
           if (!quiet && !cached) setError(data?.error || 'Could not load football fixtures.');
@@ -415,12 +414,12 @@ export default function App() {
     fetchMatches(dateCompact);
   }, [dateCompact, accessStatus, fetchMatches]);
 
-  // Fast 10-second live polling on Today + instant refresh when returning to tab
+  // Fast 3-second live polling on Today + instant refresh when returning to tab
   useEffect(() => {
     if (accessStatus !== 'granted' || !isViewingToday || activeLeagueView) return;
     const timer = window.setInterval(() => {
       fetchMatches(dateCompact, true);
-    }, 10_000);
+    }, 3_000);
     const onVisible = () => {
       if (document.visibilityState === 'visible') {
         fetchMatches(dateCompact, true);
@@ -482,7 +481,7 @@ export default function App() {
     setGlobalSearching(true);
     const timer = window.setTimeout(async () => {
       try {
-        const res = await apiFetch(`/api/search?q=${encodeURIComponent(q)}`);
+        const res = await fetch(`/api/search?q=${encodeURIComponent(q)}`);
         const data = await res.json();
         if (!cancelled && res.ok) {
           setGlobalResults(Array.isArray(data.teams) ? data.teams : []);
@@ -509,7 +508,7 @@ export default function App() {
     setLoading(true);
     setError('');
     try {
-      const res = await apiFetch(`/api/leagues/${encodeURIComponent(slug)}/matches`);
+      const res = await fetch(`/api/leagues/${encodeURIComponent(slug)}/matches`);
       const data = await res.json();
       if (!res.ok) {
         setError(data?.error || `Could not load ${name} fixtures.`);
@@ -551,8 +550,8 @@ export default function App() {
   const loadSportyData = async (token: string) => {
     const headers = { Authorization: `Bearer ${token}` };
     const [slipsRes, favRes] = await Promise.all([
-      apiFetch('/api/slips', { headers }),
-      apiFetch('/api/favorites', { headers }),
+      fetch('/api/slips', { headers }),
+      fetch('/api/favorites', { headers }),
     ]);
     if (slipsRes.ok) {
       const d = await slipsRes.json();
@@ -565,7 +564,7 @@ export default function App() {
   };
 
   const handleSportySignup = async (username: string, sportyBetNumber: string, password: string) => {
-    const res = await apiFetch('/api/auth/signup', {
+    const res = await fetch('/api/auth/signup', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ username, sportyBetNumber, password }),
@@ -581,7 +580,7 @@ export default function App() {
   };
 
   const handleSportyLogin = async (identifier: string, password: string) => {
-    const res = await apiFetch('/api/auth/login', {
+    const res = await fetch('/api/auth/login', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ identifier, password }),
@@ -625,7 +624,7 @@ export default function App() {
     if (user?.authProvider === 'google') {
       await signOut(auth);
     } else if (bearerToken) {
-      await apiFetch('/api/auth/logout', {
+      await fetch('/api/auth/logout', {
         method: 'POST',
         headers: { Authorization: `Bearer ${bearerToken}` },
       }).catch(() => {});
@@ -647,13 +646,13 @@ export default function App() {
         await toggleCloudFavorite(user.id, matchId, !isFav);
       } else if (bearerToken) {
         if (!isFav) {
-          await apiFetch('/api/favorites', {
+          await fetch('/api/favorites', {
             method: 'POST',
             headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${bearerToken}` },
             body: JSON.stringify({ matchId }),
           });
         } else {
-          await apiFetch(`/api/favorites/${encodeURIComponent(matchId)}`, {
+          await fetch(`/api/favorites/${encodeURIComponent(matchId)}`, {
             method: 'DELETE',
             headers: { Authorization: `Bearer ${bearerToken}` },
           });
@@ -687,7 +686,7 @@ export default function App() {
       const saved = await addCloudSlip(user.id, slipPayload);
       setSlips((curr) => [saved, ...curr]);
     } else if (bearerToken) {
-      const res = await apiFetch('/api/slips', {
+      const res = await fetch('/api/slips', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${bearerToken}` },
         body: JSON.stringify(slipPayload),
@@ -706,7 +705,7 @@ export default function App() {
       if (user.authProvider === 'google') {
         await deleteCloudSlip(user.id, slipId);
       } else if (bearerToken) {
-        await apiFetch(`/api/slips/${encodeURIComponent(slipId)}`, {
+        await fetch(`/api/slips/${encodeURIComponent(slipId)}`, {
           method: 'DELETE',
           headers: { Authorization: `Bearer ${bearerToken}` },
         });

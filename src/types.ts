@@ -122,6 +122,7 @@ export interface TeamSearchResult {
 export interface WebsiteVote {
   site: string;
   url: string;
+  category?: string;
   firstHalfScore: string;
   secondHalfScore: string;
   fullTimeScore: string;
@@ -149,6 +150,7 @@ export interface ConsensusPrediction {
   bttsConsensus: { pick: 'GG' | 'NG'; votes: number; total: number } | null;
   votes: WebsiteVote[];
   sources: Array<{ title: string; url: string }>;
+  googleGrounded?: boolean;
   updatedAt: string;
   status: 'ok' | 'limited' | 'error';
   message?: string;
@@ -188,6 +190,17 @@ export interface LineupPlayer {
   starter: boolean;
 }
 
+export interface LiveSetPieceTracker {
+  available: boolean;
+  cornersHome: number;
+  cornersAway: number;
+  cornersTotal: number;
+  goalKicksHome: number | null;
+  goalKicksAway: number | null;
+  goalKicksTotal: number | null;
+  goalKicksSource: 'live_stats' | 'play_by_play' | 'pre_match' | 'unavailable';
+}
+
 export interface MatchSummary {
   matchId: string;
   leagueName: string;
@@ -195,6 +208,7 @@ export interface MatchSummary {
   homeFormation: string;
   awayFormation: string;
   stats: StatPair[];
+  tracker?: LiveSetPieceTracker;
   homeLineup: LineupPlayer[];
   awayLineup: LineupPlayer[];
   incidents: MatchIncident[];

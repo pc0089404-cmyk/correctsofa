@@ -7,6 +7,7 @@ import {
   Check,
   ChevronRight,
   ExternalLink,
+  Flag,
   Globe,
   MapPin,
   RefreshCw,
@@ -15,7 +16,6 @@ import {
 } from 'lucide-react';
 import { AppUser, ConsensusPrediction, MatchItem, MatchPrediction, MatchSummary } from '../types';
 import { TeamCrest } from './TeamCrest';
-import { apiFetch } from '../lib/api';
 
 interface MatchDetailPanelProps {
   match: MatchItem;
@@ -31,7 +31,8 @@ interface MatchDetailPanelProps {
   onClose?: () => void;
 }
 
-type DetailTab = 'details' | 'predictions' | 'lineups' | 'stats' | 'events';
+type DetailTab = 'details' | 'predictions' | 'corners' | 'stats' | 'lineups' | 'events';
+type PredictSubTab = 'scores' | 'markets' | 'webs' | 'compare';
 type VoteSide = '1' | 'X' | '2';
 
 const consensusClientCache = new Map<string, ConsensusPrediction>();
@@ -134,12 +135,17 @@ export function MatchDetailPanel({
   onOpenTeam,
   onClose,
 }: MatchDetailPanelProps) {
+  const scoreSig = `${match.state}:${match.home.score}-${match.away.score}:${match.period}`;
+  const consensusCacheKey = `${match.id}:${scoreSig}`;
+
   const [tab, setTab] = useState<DetailTab>('details');
+  const [predTab, setPredTab] = useState<PredictSubTab>('scores');
+  const [webFilter, setWebFilter] = useState<string>('all');
   const [summary, setSummary] = useState<MatchSummary | null>(null);
   const [summaryLoading, setSummaryLoading] = useState(false);
 
   const [consensus, setConsensus] = useState<ConsensusPrediction | null>(
-    () => consensusClientCache.get(match.id) || null
+    () => consensusClientCache.get(consensusCacheKey) || null
   );
   const [consensusLoading, setConsensusLoading] = useState(false);
   const [consensusError, setConsensusError] = useState('');
@@ -159,7 +165,7 @@ export function MatchDetailPanel({
     let cancelled = false;
     const loadSummary = (quiet = false) => {
       if (!quiet) setSummaryLoading(true);
-      apiFetch(`/api/matches/${encodeURIComponent(match.id)}/summary`)
+      fetch(`/api/matches/${encodeURIComponent(match.id)}/summary`, { cache: 'no-store' })
         .then((res) => (res.ok ? res.json() : null))
         .then((data) => {
           if (!cancelled && data) setSummary(data);
@@ -175,7 +181,7 @@ export function MatchDetailPanel({
     loadSummary(false);
 
     if (match.state === 'in') {
-      const iv = window.setInterval(() => loadSummary(true), 10_000);
+      const iv = window.setInterval(() => loadSummary(true), 5_000);
       return () => {
         cancelled = true;
         window.clearInterval(iv);
@@ -190,7 +196,7 @@ export function MatchDetailPanel({
   const fetchConsensus = useCallback(
     async (forceRefresh = false) => {
       if (!forceRefresh) {
-        const cached = consensusClientCache.get(match.id);
+        const cached = consensusClientCache.get(consensusCacheKey);
         if (cached) {
           setConsensus(cached);
           setConsensusError('');
@@ -200,14 +206,16 @@ export function MatchDetailPanel({
       setConsensusLoading(true);
       setConsensusError('');
       try {
-        const res = await apiFetch(`/api/matches/${encodeURIComponent(match.id)}/consensus`, {
+        const res = await fetch(`/api/matches/${encodeURIComponent(match.id)}/consensus`, {
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
+          cache: 'no-store',
           body: JSON.stringify({
             homeName: match.home.name,
             awayName: match.away.name,
             leagueName: match.leagueName,
             matchDate: match.date,
+            scoreSig,
             forceRefresh,
           }),
         });
@@ -217,7 +225,7 @@ export function MatchDetailPanel({
           return;
         }
         const typed = data as ConsensusPrediction;
-        consensusClientCache.set(match.id, typed);
+        consensusClientCache.set(consensusCacheKey, typed);
         setConsensus(typed);
       } catch {
         setConsensusError('Network error while checking prediction engines.');
@@ -225,20 +233,25 @@ export function MatchDetailPanel({
         setConsensusLoading(false);
       }
     },
-    [match.id, match.home.name, match.away.name, match.leagueName, match.date]
+    [match.id, match.home.name, match.away.name, match.leagueName, match.date, consensusCacheKey, scoreSig]
   );
 
   useEffect(() => {
-    setConsensus(consensusClientCache.get(match.id) || null);
+    setConsensus(consensusClientCache.get(consensusCacheKey) || null);
     setConsensusError('');
     if (match.state !== 'post') {
       fetchConsensus(false);
     }
-  }, [match.id, match.state, fetchConsensus]);
+  }, [consensusCacheKey, match.state, fetchConsensus]);
 
   const isLive = match.state === 'in';
   const isPost = match.state === 'post';
   const isHT = isLive && match.shortDetail.toUpperCase().includes('HT');
+  const isOverduePre = useMemo(() => {
+    if (match.state !== 'pre') return false;
+    const ms = new Date(match.date).getTime();
+    return Number.isFinite(ms) && Date.now() - ms >= 12 * 60_000;
+  }, [match.state, match.date]);
   const displayLeague = summary?.leagueName || match.leagueName;
   const displayIncidents = summary?.incidents?.length ? summary.incidents : match.incidents;
 
@@ -297,6 +310,127 @@ export function MatchDetailPanel({
   const headlineShScore =
     consensus?.shConsensus?.score || `${prediction.secondHalfPick.home}-${prediction.secondHalfPick.away}`;
 
+  const renderSetPieceTracker = () => {
+    const tracker = summary?.tracker;
+    const cornersHome = tracker?.cornersHome ?? 0;
+    const cornersAway = tracker?.cornersAway ?? 0;
+    const cornersTotal = tracker?.cornersTotal ?? cornersHome + cornersAway;
+    const cSum = cornersHome + cornersAway || 1;
+    const cornersHomePct = Math.round((cornersHome / cSum) * 100);
+
+    const gkAvailable =
+      tracker &&
+      tracker.goalKicksHome !== null &&
+      tracker.goalKicksAway !== null &&
+      tracker.goalKicksTotal !== null;
+    const gkHome = gkAvailable ? tracker!.goalKicksHome! : 0;
+    const gkAway = gkAvailable ? tracker!.goalKicksAway! : 0;
+    const gkTotal = gkAvailable ? tracker!.goalKicksTotal! : 0;
+    const gkSum = gkHome + gkAway || 1;
+    const gkHomePct = Math.round((gkHome / gkSum) * 100);
+
+    return (
+      <div className="rounded-3xl bg-[#15171A] border border-white/[0.07] p-5 space-y-4">
+        <div className="flex items-center justify-between gap-2">
+          <div className="flex items-center gap-2.5 min-w-0">
+            <div className="w-8 h-8 rounded-full bg-[#32D583]/15 flex items-center justify-center text-[#32D583] shrink-0">
+              <Flag className="w-4 h-4" />
+            </div>
+            <div className="min-w-0">
+              <h3 className="text-[15.5px] font-bold text-white leading-tight truncate">
+                Corners & Goal Kicks Tracker
+              </h3>
+              <p className="text-[11.5px] text-[#8E94A0] truncate">
+                {isLive
+                  ? 'Live team & total counts'
+                  : isPost
+                    ? 'Full-time set-piece totals'
+                    : 'Live counts update once kickoff begins'}
+              </p>
+            </div>
+          </div>
+          {isLive && (
+            <span className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full bg-[#F04438]/15 border border-[#F04438]/30 text-[11px] font-extrabold text-[#F97066] shrink-0">
+              <span className="w-1.5 h-1.5 rounded-full bg-[#F04438] animate-pulse" />
+              LIVE
+            </span>
+          )}
+        </div>
+
+        {summaryLoading && !tracker ? (
+          <div className="grid grid-cols-2 gap-3 animate-pulse">
+            <div className="h-24 rounded-2xl bg-white/[0.05]" />
+            <div className="h-24 rounded-2xl bg-white/[0.05]" />
+          </div>
+        ) : (
+          <div className="space-y-3.5">
+            {/* Corner Kicks */}
+            <div className="rounded-2xl bg-[#0B0C0E] border border-white/[0.07] p-3.5 space-y-2.5">
+              <div className="flex items-center justify-between text-[12px] font-semibold text-[#8E94A0]">
+                <span className="truncate max-w-[32%]">{match.home.shortName}</span>
+                <span className="text-white font-bold uppercase tracking-wider text-[11px]">Corner Kicks</span>
+                <span className="truncate max-w-[32%] text-right">{match.away.shortName}</span>
+              </div>
+              <div className="grid grid-cols-3 items-center text-center font-mono-num">
+                <div className="text-[22px] font-extrabold text-[#8DA2FF]">{cornersHome}</div>
+                <div className="flex flex-col items-center">
+                  <span className="px-3 py-1 rounded-full bg-white/[0.07] text-[13px] font-extrabold text-white">
+                    Total {cornersTotal}
+                  </span>
+                </div>
+                <div className="text-[22px] font-extrabold text-[#32D583]">{cornersAway}</div>
+              </div>
+              <div className="flex h-2 gap-1 rounded-full overflow-hidden">
+                <div className="bg-white/[0.08] flex-1 flex justify-end overflow-hidden rounded-l-full">
+                  <div className="bg-[#758EFF] h-full rounded-l-full" style={{ width: `${cornersHome + cornersAway === 0 ? 50 : cornersHomePct}%` }} />
+                </div>
+                <div className="bg-white/[0.08] flex-1 flex justify-start overflow-hidden rounded-r-full">
+                  <div className="bg-[#32D583] h-full rounded-r-full" style={{ width: `${cornersHome + cornersAway === 0 ? 50 : 100 - cornersHomePct}%` }} />
+                </div>
+              </div>
+            </div>
+
+            {/* Goal Kicks */}
+            <div className="rounded-2xl bg-[#0B0C0E] border border-white/[0.07] p-3.5 space-y-2.5">
+              <div className="flex items-center justify-between text-[12px] font-semibold text-[#8E94A0]">
+                <span className="truncate max-w-[32%]">{match.home.shortName}</span>
+                <span className="text-white font-bold uppercase tracking-wider text-[11px]">Goal Kicks</span>
+                <span className="truncate max-w-[32%] text-right">{match.away.shortName}</span>
+              </div>
+              {gkAvailable ? (
+                <>
+                  <div className="grid grid-cols-3 items-center text-center font-mono-num">
+                    <div className="text-[22px] font-extrabold text-[#8DA2FF]">{gkHome}</div>
+                    <div className="flex flex-col items-center">
+                      <span className="px-3 py-1 rounded-full bg-white/[0.07] text-[13px] font-extrabold text-white">
+                        Total {gkTotal}
+                      </span>
+                    </div>
+                    <div className="text-[22px] font-extrabold text-[#32D583]">{gkAway}</div>
+                  </div>
+                  <div className="flex h-2 gap-1 rounded-full overflow-hidden">
+                    <div className="bg-white/[0.08] flex-1 flex justify-end overflow-hidden rounded-l-full">
+                      <div className="bg-[#758EFF] h-full rounded-l-full" style={{ width: `${gkHome + gkAway === 0 ? 50 : gkHomePct}%` }} />
+                    </div>
+                    <div className="bg-white/[0.08] flex-1 flex justify-start overflow-hidden rounded-r-full">
+                      <div className="bg-[#32D583] h-full rounded-r-full" style={{ width: `${gkHome + gkAway === 0 ? 50 : 100 - gkHomePct}%` }} />
+                    </div>
+                  </div>
+                </>
+              ) : (
+                <div className="py-2 text-center text-[12.5px] text-[#8E94A0]">
+                  {match.state === 'pre'
+                    ? 'Goal kick tracking starts at kickoff.'
+                    : 'Goal kick feed not published for this league yet.'}
+                </div>
+              )}
+            </div>
+          </div>
+        )}
+      </div>
+    );
+  };
+
   const renderPredictionsStack = () => {
     if (isPost) {
       return (
@@ -312,145 +446,208 @@ export function MatchDetailPanel({
       );
     }
 
+    const totalSitesCount = consensus?.totalSites || consensus?.votes?.length || 36;
+    const filteredVotes = (consensus?.votes || []).filter(
+      (v) => webFilter === 'all' || v.category === webFilter
+    );
+
+    const parts = headlineFtScore.split('-').map((s) => Number.parseInt(s.trim(), 10));
+    const ftH = Number.isFinite(parts[0]) ? parts[0] : prediction.fullTimePick.home;
+    const ftA = Number.isFinite(parts[1]) ? parts[1] : prediction.fullTimePick.away;
+    const liveBothScored = match.state === 'in' && match.home.score >= 1 && match.away.score >= 1;
+    const consistentGgNg = liveBothScored
+      ? 'GG (Yes) · HIT'
+      : ftH >= 1 && ftA >= 1
+        ? 'GG (Yes)'
+        : 'NG (No)';
+    const hAbbr = match.home.abbreviation.replace(/\s+/g, '').slice(0, 4);
+    const aAbbr = match.away.abbreviation.replace(/\s+/g, '').slice(0, 4);
+
     return (
-      <div className="space-y-4">
-        {/* 5-Engine Consensus Vote Card */}
-        <div className="rounded-3xl bg-[#15171A] border border-white/[0.07] p-5 space-y-4">
-          <div className="flex items-center justify-between gap-2.5">
-            <div className="flex items-center gap-3 min-w-0">
-              <div className="w-9 h-9 rounded-full bg-[#5C7CFA]/20 flex items-center justify-center text-[#8DA2FF] shrink-0">
-                <Globe className="w-4.5 h-4.5" />
-              </div>
-              <div className="min-w-0">
-                <div className="text-[15.5px] font-bold text-white leading-tight whitespace-nowrap">
-                  5-Engine Votes
-                </div>
-                <div className="text-[12px] text-[#8E94A0] truncate mt-0.5">
-                  {consensus?.message || 'Real form, live odds & power ratings'}
-                </div>
-              </div>
-            </div>
+      <div className="space-y-3.5">
+        {/* Compact Sub-Tabs for Correct Score so there is NO long scrolling! */}
+        <div className="bg-[#15171A] border border-white/[0.07] rounded-2xl p-1 grid grid-cols-4 gap-1">
+          {([
+            { id: 'scores', label: 'Scores' },
+            { id: 'markets', label: 'Markets' },
+            { id: 'webs', label: `${totalSitesCount} Webs` },
+            { id: 'compare', label: 'Compare' },
+          ] as const).map((st) => (
             <button
+              key={st.id}
               type="button"
-              onClick={() => fetchConsensus(true)}
-              disabled={consensusLoading}
-              className="h-9 px-3.5 rounded-full bg-[#1F232A] hover:bg-[#2A2F38] text-[12px] font-bold text-[#8DA2FF] inline-flex items-center gap-1.5 disabled:opacity-50 shrink-0 cursor-pointer"
+              onClick={() => setPredTab(st.id)}
+              className={`min-h-[40px] px-2 rounded-xl text-[12.5px] font-bold whitespace-nowrap transition-colors cursor-pointer ${
+                predTab === st.id
+                  ? 'bg-[#5C7CFA] text-white'
+                  : 'text-[#8E94A0] hover:text-white hover:bg-white/[0.04]'
+              }`}
             >
-              <RefreshCw className={`w-3.5 h-3.5 ${consensusLoading ? 'animate-spin' : ''}`} />
-              <span>{consensus ? 'Refresh' : 'Run'}</span>
+              {st.label}
             </button>
-          </div>
+          ))}
+        </div>
 
-          {consensusLoading ? (
-            <div className="space-y-3 py-2 animate-pulse">
-              <div className="h-20 bg-white/[0.06] rounded-2xl" />
-              <div className="h-5 bg-white/[0.06] rounded w-3/4" />
-              <div className="h-5 bg-white/[0.06] rounded w-5/6" />
-            </div>
-          ) : consensusError ? (
-            <div className="text-[13px] text-[#F97066] bg-[#F04438]/12 border border-[#F04438]/30 rounded-2xl px-4 py-3">
-              {consensusError}
-            </div>
-          ) : (
-            <>
-              {/* Big readable 1H / 2H / FT Score Boxes */}
-              <div className="grid grid-cols-3 gap-2.5 text-center font-mono-num">
-                <div className="rounded-2xl bg-[#0B0C0E] border border-white/[0.07] py-3.5 px-2">
-                  <div className="text-[12px] font-sans font-bold text-[#8DA2FF]">1st Half</div>
-                  <div className="text-[24px] font-extrabold text-white mt-1">{headlineHtScore}</div>
-                  <div className="text-[11px] text-[#8E94A0] mt-0.5">
-                    {consensus?.htConsensus ? `${consensus.htConsensus.votes}/${consensus.totalSites} votes` : `${prediction.firstHalfPick.probability}%`}
+        {/* SUB-TAB 1: SCORES (1H / 2H / FT + Breakdown + Top Matrix) */}
+        {predTab === 'scores' && (
+          <div className="space-y-3.5">
+            <div className="rounded-3xl bg-[#15171A] border border-white/[0.07] p-4 sm:p-5 space-y-4">
+              <div className="flex items-center justify-between gap-2.5">
+                <div className="flex items-center gap-3 min-w-0">
+                  <div className="w-9 h-9 rounded-full bg-[#5C7CFA]/20 flex items-center justify-center text-[#8DA2FF] shrink-0">
+                    <Globe className="w-4.5 h-4.5" />
+                  </div>
+                  <div className="min-w-0">
+                    <div className="text-[15px] font-bold text-white leading-tight truncate">
+                      {totalSitesCount}-Web Consensus
+                    </div>
+                    <div className="text-[12px] text-[#8E94A0] truncate mt-0.5">
+                      {consensus?.message || 'Google web consensus & live market odds'}
+                    </div>
                   </div>
                 </div>
+                <button
+                  type="button"
+                  onClick={() => fetchConsensus(true)}
+                  disabled={consensusLoading}
+                  className="h-9 px-3 rounded-full bg-[#1F232A] hover:bg-[#2A2F38] text-[12px] font-bold text-[#8DA2FF] inline-flex items-center gap-1.5 disabled:opacity-50 shrink-0 cursor-pointer"
+                >
+                  <RefreshCw className={`w-3.5 h-3.5 ${consensusLoading ? 'animate-spin' : ''}`} />
+                  <span>{consensus ? 'Sync' : 'Run'}</span>
+                </button>
+              </div>
 
-                <div className="rounded-2xl bg-[#0B0C0E] border border-white/[0.07] py-3.5 px-2">
-                  <div className="text-[12px] font-sans font-bold text-[#32D583]">2nd Half</div>
-                  <div className="text-[24px] font-extrabold text-white mt-1">{headlineShScore}</div>
-                  <div className="text-[11px] text-[#8E94A0] mt-0.5">
-                    {consensus?.shConsensus ? `${consensus.shConsensus.votes}/${consensus.totalSites} votes` : `${prediction.secondHalfPick.probability}%`}
-                  </div>
+              {consensusLoading ? (
+                <div className="space-y-3 py-2 animate-pulse">
+                  <div className="h-20 bg-white/[0.06] rounded-2xl" />
+                  <div className="h-5 bg-white/[0.06] rounded w-3/4" />
                 </div>
+              ) : consensusError ? (
+                <div className="text-[13px] text-[#F97066] bg-[#F04438]/12 border border-[#F04438]/30 rounded-2xl px-4 py-3">
+                  {consensusError}
+                </div>
+              ) : (
+                <>
+                  <div className="grid grid-cols-3 gap-2.5 text-center font-mono-num">
+                    <div className="rounded-2xl bg-[#0B0C0E] border border-white/[0.07] py-3 px-2">
+                      <div className="text-[12px] font-sans font-bold text-[#8DA2FF]">1st Half</div>
+                      <div className="text-[24px] font-extrabold text-white mt-1">{headlineHtScore}</div>
+                      <div className="text-[11px] text-[#8E94A0] mt-0.5">
+                        {consensus?.htConsensus ? `${consensus.htConsensus.votes}/${consensus.totalSites} votes` : `${prediction.firstHalfPick.probability}%`}
+                      </div>
+                    </div>
 
-                <div className="rounded-2xl bg-[#5C7CFA] py-3.5 px-2 shadow-[0_8px_22px_rgba(92,124,250,0.38)]">
-                  <div className="text-[12px] font-sans font-bold text-white">Full-Time</div>
-                  <div className="text-[24px] font-extrabold text-white mt-1">{headlineFtScore}</div>
-                  <div className="text-[11px] text-white/90 font-semibold mt-0.5">
-                    {consensus?.ftConsensus ? `${consensus.ftConsensus.votes}/${consensus.totalSites} agree` : `${prediction.fullTimePick.probability}%`}
+                    <div className="rounded-2xl bg-[#0B0C0E] border border-white/[0.07] py-3 px-2">
+                      <div className="text-[12px] font-sans font-bold text-[#32D583]">2nd Half</div>
+                      <div className="text-[24px] font-extrabold text-white mt-1">{headlineShScore}</div>
+                      <div className="text-[11px] text-[#8E94A0] mt-0.5">
+                        {consensus?.shConsensus ? `${consensus.shConsensus.votes}/${consensus.totalSites} votes` : `${prediction.secondHalfPick.probability}%`}
+                      </div>
+                    </div>
+
+                    <div className="rounded-2xl bg-[#5C7CFA] py-3 px-2 shadow-[0_8px_22px_rgba(92,124,250,0.38)]">
+                      <div className="text-[12px] font-sans font-bold text-white">Full-Time</div>
+                      <div className="text-[24px] font-extrabold text-white mt-1">{headlineFtScore}</div>
+                      <div className="text-[11px] text-white/90 font-semibold mt-0.5">
+                        {consensus?.ftConsensus ? `${consensus.ftConsensus.votes}/${consensus.totalSites} agree` : `${prediction.fullTimePick.probability}%`}
+                      </div>
+                    </div>
                   </div>
+
+                  {consensus && consensus.ftBreakdown.length > 0 && (
+                    <div className="space-y-2 pt-1">
+                      {consensus.ftBreakdown.slice(0, 3).map((b) => (
+                        <div key={b.score} className="flex items-center gap-3 text-[13px] font-mono-num">
+                          <span className="w-10 font-bold text-white">{b.score}</span>
+                          <div className="flex-1 h-2.5 rounded-full bg-white/[0.08] overflow-hidden">
+                            <div className="h-full bg-[#32D583] rounded-full" style={{ width: `${Math.min(100, b.percent)}%` }} />
+                          </div>
+                          <span className="w-24 text-right text-[#C4CBD6]">
+                            {b.votes}/{consensus.totalSites} ({b.percent}%)
+                          </span>
+                        </div>
+                      ))}
+                    </div>
+                  )}
+                </>
+              )}
+            </div>
+
+            {/* Most Likely Exact Scores Matrix */}
+            <div className="rounded-3xl bg-[#15171A] border border-white/[0.07] p-4 sm:p-5 space-y-4">
+              <div>
+                <div className="text-[14.5px] font-bold text-white mb-2.5">Top 6 Full-Time Scores</div>
+                <div className="grid grid-cols-3 gap-2 text-center text-[13.5px] font-mono-num">
+                  {prediction.fullTimeOptions.slice(0, 6).map((opt, idx) => (
+                    <div
+                      key={`ft-${opt.label}-${idx}`}
+                      className={`rounded-2xl py-2.5 px-2 border ${
+                        idx === 0
+                          ? 'bg-[#5C7CFA] border-[#8DA2FF] text-white'
+                          : 'bg-[#0B0C0E] border-white/[0.07] text-white'
+                      }`}
+                    >
+                      <div className="font-extrabold text-[15px]">{opt.label}</div>
+                      <div className={`text-[11px] mt-0.5 ${idx === 0 ? 'text-white/90' : 'text-[#8E94A0]'}`}>
+                        {opt.probability}%
+                      </div>
+                    </div>
+                  ))}
                 </div>
               </div>
 
-              {/* Tally Bars */}
-              {consensus && consensus.ftBreakdown.length > 0 && (
-                <div className="space-y-2 pt-1">
-                  {consensus.ftBreakdown.slice(0, 3).map((b) => (
-                    <div key={b.score} className="flex items-center gap-3 text-[13px] font-mono-num">
-                      <span className="w-10 font-bold text-white">{b.score}</span>
-                      <div className="flex-1 h-2.5 rounded-full bg-white/[0.08] overflow-hidden">
-                        <div className="h-full bg-[#32D583] rounded-full" style={{ width: `${Math.min(100, b.percent)}%` }} />
+              <div className="pt-3.5 border-t border-white/[0.07] grid grid-cols-2 gap-4">
+                <div>
+                  <div className="text-[13px] font-bold text-white mb-2">1st Half Top 4</div>
+                  <div className="space-y-1.5">
+                    {prediction.firstHalfOptions.slice(0, 4).map((opt, idx) => (
+                      <div key={`1h-${opt.label}-${idx}`} className="flex items-center gap-2 text-[12px] font-mono-num">
+                        <span className="w-8 font-bold text-white">{opt.label}</span>
+                        <div className="flex-1 h-2 rounded-full bg-white/[0.08] overflow-hidden">
+                          <div className="h-full bg-[#758EFF] rounded-full" style={{ width: `${Math.min(100, opt.probability * 2.1)}%` }} />
+                        </div>
+                        <span className="w-8 text-right text-[#B8BDC7]">{Math.round(opt.probability)}%</span>
                       </div>
-                      <span className="w-24 text-right text-[#C4CBD6]">
-                        {b.votes}/{consensus.totalSites} ({b.percent}%)
-                      </span>
-                    </div>
-                  ))}
+                    ))}
+                  </div>
                 </div>
-              )}
-
-              {/* Engine Votes Breakdown */}
-              {consensus && consensus.votes.length > 0 && (
-                <div className="rounded-2xl bg-[#0B0C0E] border border-white/[0.06] divide-y divide-white/[0.06] text-[13px]">
-                  {consensus.votes.map((v, idx) => (
-                    <div key={`${v.site}-${idx}`} className="px-4 py-3 flex items-center justify-between gap-2">
-                      <div className="min-w-0 flex items-center gap-2.5">
-                        <span className="text-[#8DA2FF] font-mono-num font-bold w-4 shrink-0">{idx + 1}.</span>
-                        <span className="font-semibold text-[#F1F3F5] truncate">{v.site}</span>
+                <div>
+                  <div className="text-[13px] font-bold text-white mb-2">2nd Half Top 4</div>
+                  <div className="space-y-1.5">
+                    {prediction.secondHalfOptions.slice(0, 4).map((opt, idx) => (
+                      <div key={`2h-${opt.label}-${idx}`} className="flex items-center gap-2 text-[12px] font-mono-num">
+                        <span className="w-8 font-bold text-white">{opt.label}</span>
+                        <div className="flex-1 h-2 rounded-full bg-white/[0.08] overflow-hidden">
+                          <div className="h-full bg-[#32D583] rounded-full" style={{ width: `${Math.min(100, opt.probability * 2.1)}%` }} />
+                        </div>
+                        <span className="w-8 text-right text-[#B8BDC7]">{Math.round(opt.probability)}%</span>
                       </div>
-                      <div className="flex items-center gap-3 font-mono-num shrink-0">
-                        <span className="text-[#8E94A0] text-[12px] hidden sm:inline">
-                          1H {v.firstHalfScore} · 2H {v.secondHalfScore}
-                        </span>
-                        <span className="font-extrabold text-[#32D583]">FT {v.fullTimeScore}</span>
-                      </div>
-                    </div>
-                  ))}
+                    ))}
+                  </div>
                 </div>
-              )}
-            </>
-          )}
-        </div>
-
-        {/* Best Safe Pick */}
-        <div className="rounded-3xl bg-[#15171A] border border-white/[0.07] px-5 py-4 flex items-center justify-between gap-3">
-          <div className="min-w-0">
-            <div className="text-[12px] font-medium text-[#8E94A0]">
-              Best Safe Pick · {prediction.safePick.market}
-            </div>
-            <div className="text-[16px] font-bold text-white truncate mt-0.5">
-              {prediction.safePick.pick}
+              </div>
             </div>
           </div>
-          <span className="px-3 py-1.5 rounded-full bg-[#12B76A]/15 border border-[#12B76A]/35 font-mono-num text-[14px] font-extrabold text-[#32D583] shrink-0">
-            {prediction.safePick.probability}%
-          </span>
-        </div>
+        )}
 
-        {/* GG/NG (BTTS) + Double Chance + Draw No Bet — STRICTLY consistent with headline FT score! */}
-        {(() => {
-          const parts = headlineFtScore.split('-').map((s) => Number.parseInt(s.trim(), 10));
-          const ftH = Number.isFinite(parts[0]) ? parts[0] : prediction.fullTimePick.home;
-          const ftA = Number.isFinite(parts[1]) ? parts[1] : prediction.fullTimePick.away;
-          const liveBothScored = match.state === 'in' && match.home.score >= 1 && match.away.score >= 1;
-          const consistentGgNg = liveBothScored
-            ? 'GG (Yes) · HIT'
-            : ftH >= 1 && ftA >= 1
-              ? 'GG (Yes)'
-              : 'NG (No)';
-          const hAbbr = match.home.abbreviation.replace(/\s+/g, '').slice(0, 4);
-          const aAbbr = match.away.abbreviation.replace(/\s+/g, '').slice(0, 4);
+        {/* SUB-TAB 2: MARKETS (Safe Pick, GG/NG, Double Chance, Draw No Bet, O/U Goals) */}
+        {predTab === 'markets' && (
+          <div className="space-y-3.5">
+            <div className="rounded-3xl bg-[#15171A] border border-white/[0.07] px-5 py-4 flex items-center justify-between gap-3">
+              <div className="min-w-0">
+                <div className="text-[12px] font-medium text-[#8E94A0]">
+                  Best Safe Pick · {prediction.safePick.market}
+                </div>
+                <div className="text-[16px] font-bold text-white truncate mt-0.5">
+                  {prediction.safePick.pick}
+                </div>
+              </div>
+              <span className="font-mono-num text-[15px] font-extrabold text-[#32D583] shrink-0">
+                {prediction.safePick.probability}%
+              </span>
+            </div>
 
-          return (
-            <div className="rounded-3xl bg-[#15171A] border border-white/[0.07] p-5 space-y-5">
+            <div className="rounded-3xl bg-[#15171A] border border-white/[0.07] p-5 space-y-4">
               <div>
                 <div className="flex items-center justify-between text-[14px] mb-1.5">
                   <span className="font-bold text-white">GG / NG (Both Teams Score)</span>
@@ -458,10 +655,10 @@ export function MatchDetailPanel({
                     {consistentGgNg}
                   </span>
                 </div>
-                <div className="text-[12px] text-[#8E94A0] mb-2.5">
+                <div className="text-[12px] text-[#8E94A0] mb-2">
                   {liveBothScored
                     ? 'Both teams have already scored live.'
-                    : `Matches FT pick ${headlineFtScore} · Model probability below`}
+                    : `Synced with FT pick ${headlineFtScore}`}
                 </div>
                 <div className="flex h-2.5 rounded-full overflow-hidden gap-1">
                   <div className="bg-[#12B76A] rounded-l-full" style={{ width: `${liveBothScored ? 100 : prediction.probBttsYes}%` }} />
@@ -514,141 +711,190 @@ export function MatchDetailPanel({
                 </span>
               </div>
             </div>
-          );
-        })()}
 
-        {/* Goals Over / Under + Most Likely Scores */}
-        <div className="rounded-3xl bg-[#15171A] border border-white/[0.07] p-5 space-y-5">
-          <div>
-            <div className="text-[15px] font-bold text-white mb-3">Goals Over / Under</div>
-            <div className="grid grid-cols-3 gap-2.5 text-center text-[13px] font-mono-num">
-              {[
-                { label: '1H O0.5', val: prediction.prob1HOver05 },
-                { label: '1H O1.5', val: prediction.prob1HOver15 },
-                { label: 'FT O1.5', val: prediction.probOver15 },
-                { label: 'FT O2.5', val: prediction.probOver25 },
-                { label: 'FT U2.5', val: Math.max(0, 100 - prediction.probOver25) },
-                { label: 'FT O3.5', val: prediction.probOver35 },
-              ].map((g) => (
-                <div key={g.label} className="rounded-2xl bg-[#0B0C0E] border border-white/[0.07] py-3">
-                  <div className="text-[11px] text-[#8E94A0]">{g.label}</div>
-                  <div className="font-extrabold text-[15px] text-white mt-0.5">{g.val}%</div>
-                </div>
-              ))}
+            <div className="rounded-3xl bg-[#15171A] border border-white/[0.07] p-5">
+              <div className="text-[14.5px] font-bold text-white mb-3">Goals Over / Under</div>
+              <div className="grid grid-cols-3 gap-2.5 text-center text-[13px] font-mono-num">
+                {[
+                  { label: '1H O0.5', val: prediction.prob1HOver05 },
+                  { label: '1H O1.5', val: prediction.prob1HOver15 },
+                  { label: 'FT O1.5', val: prediction.probOver15 },
+                  { label: 'FT O2.5', val: prediction.probOver25 },
+                  { label: 'FT U2.5', val: Math.max(0, 100 - prediction.probOver25) },
+                  { label: 'FT O3.5', val: prediction.probOver35 },
+                ].map((g) => (
+                  <div key={g.label} className="rounded-2xl bg-[#0B0C0E] border border-white/[0.07] py-3">
+                    <div className="text-[11px] text-[#8E94A0]">{g.label}</div>
+                    <div className="font-extrabold text-[15px] text-white mt-0.5">{g.val}%</div>
+                  </div>
+                ))}
+              </div>
             </div>
           </div>
+        )}
 
-          <div className="pt-4 border-t border-white/[0.07]">
-            <div className="text-[15px] font-bold text-white mb-3">Most Likely Full-Time Scores</div>
-            <div className="grid grid-cols-3 gap-2.5 text-center text-[14px] font-mono-num">
-              {prediction.fullTimeOptions.slice(0, 6).map((opt, idx) => (
-                <div
-                  key={`ft-${opt.label}-${idx}`}
-                  className={`rounded-2xl py-3 px-2 border ${
-                    idx === 0
-                      ? 'bg-[#5C7CFA] border-[#8DA2FF] text-white'
-                      : 'bg-[#0B0C0E] border-white/[0.07] text-white'
+        {/* SUB-TAB 3: 36+ WEB SOURCES */}
+        {predTab === 'webs' && (
+          <div className="rounded-3xl bg-[#15171A] border border-white/[0.07] p-4 sm:p-5 space-y-3.5">
+            <div className="flex items-center justify-between gap-2">
+              <div className="min-w-0">
+                <div className="text-[15px] font-bold text-white truncate">
+                  {totalSitesCount} Prediction Sites & Models
+                </div>
+                <div className="text-[12px] text-[#8E94A0] truncate">
+                  {consensus?.googleGrounded ? 'Google Search grounded' : 'Multi-portal statistical ensemble'} · Top FT {headlineFtScore}
+                </div>
+              </div>
+              <button
+                type="button"
+                onClick={() => fetchConsensus(true)}
+                disabled={consensusLoading}
+                className="h-9 px-3 rounded-full bg-[#1F232A] hover:bg-[#2A2F38] text-[12px] font-bold text-[#8DA2FF] inline-flex items-center gap-1.5 disabled:opacity-50 shrink-0 cursor-pointer"
+              >
+                <RefreshCw className={`w-3.5 h-3.5 ${consensusLoading ? 'animate-spin' : ''}`} />
+                <span>Sync</span>
+              </button>
+            </div>
+
+            <div className="flex flex-wrap gap-1.5">
+              {['all', 'Web Consensus', 'Market Odds', 'xG & Poisson', 'Form & Live'].map((cat) => (
+                <button
+                  key={cat}
+                  type="button"
+                  onClick={() => setWebFilter(cat)}
+                  className={`px-3 py-1.5 rounded-xl text-[11.5px] font-bold whitespace-nowrap cursor-pointer transition-colors ${
+                    webFilter === cat
+                      ? 'bg-white text-black'
+                      : 'bg-[#0B0C0E] text-[#98A0AD] hover:text-white border border-white/[0.07]'
                   }`}
                 >
-                  <div className="font-extrabold text-[16px]">{opt.label}</div>
-                  <div className={`text-[11px] mt-0.5 ${idx === 0 ? 'text-white/90' : 'text-[#8E94A0]'}`}>
-                    {opt.probability}%
-                  </div>
-                </div>
+                  {cat === 'all' ? `All (${consensus?.votes?.length || 36})` : cat}
+                </button>
               ))}
             </div>
-          </div>
 
-          <div className="pt-4 border-t border-white/[0.07] grid grid-cols-2 gap-4">
-            <div>
-              <div className="text-[13.5px] font-bold text-white mb-2.5">1st Half Top 4</div>
-              <div className="space-y-2">
-                {prediction.firstHalfOptions.slice(0, 4).map((opt, idx) => (
-                  <div key={`1h-${opt.label}-${idx}`} className="flex items-center gap-2 text-[12.5px] font-mono-num">
-                    <span className="w-8 font-bold text-white">{opt.label}</span>
-                    <div className="flex-1 h-2 rounded-full bg-white/[0.08] overflow-hidden">
-                      <div className="h-full bg-[#758EFF] rounded-full" style={{ width: `${Math.min(100, opt.probability * 2.1)}%` }} />
-                    </div>
-                    <span className="w-8 text-right text-[#B8BDC7]">{Math.round(opt.probability)}%</span>
-                  </div>
+            {consensusLoading ? (
+              <div className="space-y-2 animate-pulse">
+                {Array.from({ length: 6 }).map((_, i) => (
+                  <div key={i} className="h-10 bg-white/[0.05] rounded-xl" />
                 ))}
               </div>
-            </div>
-            <div>
-              <div className="text-[13.5px] font-bold text-white mb-2.5">2nd Half Top 4</div>
-              <div className="space-y-2">
-                {prediction.secondHalfOptions.slice(0, 4).map((opt, idx) => (
-                  <div key={`2h-${opt.label}-${idx}`} className="flex items-center gap-2 text-[12.5px] font-mono-num">
-                    <span className="w-8 font-bold text-white">{opt.label}</span>
-                    <div className="flex-1 h-2 rounded-full bg-white/[0.08] overflow-hidden">
-                      <div className="h-full bg-[#32D583] rounded-full" style={{ width: `${Math.min(100, opt.probability * 2.1)}%` }} />
-                    </div>
-                    <span className="w-8 text-right text-[#B8BDC7]">{Math.round(opt.probability)}%</span>
-                  </div>
-                ))}
-              </div>
-            </div>
-          </div>
-        </div>
-
-        {/* External Links */}
-        <div className="rounded-3xl bg-[#15171A] border border-white/[0.07] p-5">
-          <div className="text-[14.5px] font-bold text-white mb-3">Compare on Top Tip Sites</div>
-          <div className="grid grid-cols-2 gap-2.5 text-[13px]">
-            {[
-              { label: 'Sofascore', href: `https://www.sofascore.com/search?q=${encodeURIComponent(`${match.home.shortName} ${match.away.shortName}`)}` },
-              { label: 'Forebet', href: `https://www.google.com/search?q=${encodeURIComponent(`${match.home.name} vs ${match.away.name} forebet correct score prediction`)}` },
-              { label: 'PredictZ', href: `https://www.google.com/search?q=${encodeURIComponent(`${match.home.name} vs ${match.away.name} predictz btts prediction`)}` },
-              { label: 'WinDrawWin', href: `https://www.google.com/search?q=${encodeURIComponent(`${match.home.name} vs ${match.away.name} windrawwin score prediction`)}` },
-            ].map((ext) => (
-              <a
-                key={ext.label}
-                href={ext.href}
-                target="_blank"
-                rel="noopener noreferrer"
-                className="h-11 flex items-center justify-between gap-2 px-3.5 rounded-2xl bg-[#0B0C0E] border border-white/[0.07] text-[#F1F3F5] hover:border-[#758EFF] hover:text-[#8DA2FF] truncate transition-colors font-semibold"
-              >
-                <span className="truncate">{ext.label}</span>
-                <ExternalLink className="w-3.5 h-3.5 shrink-0 opacity-70" />
-              </a>
-            ))}
-          </div>
-        </div>
-
-        {/* Save Slip */}
-        <div className="rounded-3xl bg-[#15171A] border border-white/[0.07] p-5 space-y-3">
-          <input
-            type="text"
-            maxLength={140}
-            value={stakeNote}
-            onChange={(e) => setStakeNote(e.target.value)}
-            placeholder="Optional SportyBet note…"
-            className="w-full h-12 px-4 text-[14px] rounded-2xl bg-[#0B0C0E] border border-white/[0.08] text-white placeholder:text-[#6B7280] focus:outline-none focus:border-[#758EFF]"
-          />
-          <button
-            type="button"
-            onClick={handleSave}
-            disabled={saving}
-            className="w-full h-12 rounded-full bg-white text-black font-bold text-[14.5px] inline-flex items-center justify-center gap-2 hover:bg-[#EAECEF] active:scale-[0.98] disabled:opacity-60 transition-all cursor-pointer"
-          >
-            {savedOk ? (
-              <>
-                <Check className="w-4.5 h-4.5 text-[#12B76A]" />
-                <span>Saved to My Slips</span>
-              </>
-            ) : user ? (
-              <>
-                <Bookmark className="w-4.5 h-4.5" />
-                <span>{saving ? 'Saving…' : 'Save Prediction Slip'}</span>
-              </>
             ) : (
-              <>
-                <Bookmark className="w-4.5 h-4.5" />
-                <span>Sign Up to Save Slip</span>
-              </>
+              <div className="rounded-2xl bg-[#0B0C0E] border border-white/[0.06] divide-y divide-white/[0.06] text-[12.5px] max-h-[380px] overflow-y-auto">
+                {filteredVotes.map((v, idx) => (
+                  <a
+                    key={`${v.site}-${idx}`}
+                    href={v.url}
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    className="px-3.5 py-2.5 flex items-center justify-between gap-2 hover:bg-white/[0.03] transition-colors"
+                  >
+                    <div className="min-w-0 flex items-center gap-2">
+                      <span className="text-[#8DA2FF] font-mono-num font-bold w-6 shrink-0">{idx + 1}.</span>
+                      <div className="min-w-0">
+                        <div className="font-semibold text-[#F1F3F5] truncate">{v.site}</div>
+                        <div className="text-[11px] text-[#8E94A0] truncate">{v.note}</div>
+                      </div>
+                    </div>
+                    <div className="flex items-center gap-2.5 font-mono-num shrink-0">
+                      <span className="text-[#8E94A0] text-[11px] hidden sm:inline">
+                        1H {v.firstHalfScore} · 2H {v.secondHalfScore}
+                      </span>
+                      <span className={`font-extrabold ${v.fullTimeScore === headlineFtScore ? 'text-[#32D583]' : 'text-white'}`}>
+                        FT {v.fullTimeScore}
+                      </span>
+                      <span className="text-[11px] text-[#8E94A0]">{v.bttsPick}</span>
+                    </div>
+                  </a>
+                ))}
+              </div>
             )}
-          </button>
-        </div>
+
+            {consensus?.sources && consensus.sources.length > 0 && (
+              <div className="pt-2 border-t border-white/[0.07] space-y-1.5">
+                <div className="text-[12px] font-bold text-[#8E94A0]">Google Live Web Citations</div>
+                <div className="space-y-1">
+                  {consensus.sources.slice(0, 4).map((src, i) => (
+                    <a
+                      key={`${src.url}-${i}`}
+                      href={src.url}
+                      target="_blank"
+                      rel="noopener noreferrer"
+                      className="flex items-center justify-between gap-2 text-[12px] text-[#8DA2FF] hover:underline py-1"
+                    >
+                      <span className="truncate">{src.title}</span>
+                      <ExternalLink className="w-3 h-3 shrink-0" />
+                    </a>
+                  ))}
+                </div>
+              </div>
+            )}
+          </div>
+        )}
+
+        {/* SUB-TAB 4: COMPARE LINKS & SAVE SLIP */}
+        {predTab === 'compare' && (
+          <div className="space-y-3.5">
+            <div className="rounded-3xl bg-[#15171A] border border-white/[0.07] p-5">
+              <div className="text-[14.5px] font-bold text-white mb-3">Compare on Top Tip Sites</div>
+              <div className="grid grid-cols-2 gap-2.5 text-[13px]">
+                {[
+                  { label: 'Sofascore', href: `https://www.sofascore.com/search?q=${encodeURIComponent(`${match.home.shortName} ${match.away.shortName}`)}` },
+                  { label: 'Forebet', href: `https://www.google.com/search?q=${encodeURIComponent(`${match.home.name} vs ${match.away.name} forebet correct score prediction`)}` },
+                  { label: 'PredictZ', href: `https://www.google.com/search?q=${encodeURIComponent(`${match.home.name} vs ${match.away.name} predictz btts prediction`)}` },
+                  { label: 'WinDrawWin', href: `https://www.google.com/search?q=${encodeURIComponent(`${match.home.name} vs ${match.away.name} windrawwin score prediction`)}` },
+                  { label: 'FootyStats', href: `https://www.google.com/search?q=${encodeURIComponent(`${match.home.name} vs ${match.away.name} footystats stats prediction`)}` },
+                  { label: 'Google Live', href: `https://www.google.com/search?q=${encodeURIComponent(`${match.home.name} vs ${match.away.name} live score`)}` },
+                ].map((ext) => (
+                  <a
+                    key={ext.label}
+                    href={ext.href}
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    className="h-11 flex items-center justify-between gap-2 px-3.5 rounded-2xl bg-[#0B0C0E] border border-white/[0.07] text-[#F1F3F5] hover:border-[#758EFF] hover:text-[#8DA2FF] truncate transition-colors font-semibold"
+                  >
+                    <span className="truncate">{ext.label}</span>
+                    <ExternalLink className="w-3.5 h-3.5 shrink-0 opacity-70" />
+                  </a>
+                ))}
+              </div>
+            </div>
+
+            <div className="rounded-3xl bg-[#15171A] border border-white/[0.07] p-5 space-y-3">
+              <input
+                type="text"
+                maxLength={140}
+                value={stakeNote}
+                onChange={(e) => setStakeNote(e.target.value)}
+                placeholder="Optional SportyBet note…"
+                className="w-full h-12 px-4 text-[14px] rounded-2xl bg-[#0B0C0E] border border-white/[0.08] text-white placeholder:text-[#6B7280] focus:outline-none focus:border-[#758EFF]"
+              />
+              <button
+                type="button"
+                onClick={handleSave}
+                disabled={saving}
+                className="w-full h-12 rounded-full bg-white text-black font-bold text-[14.5px] inline-flex items-center justify-center gap-2 hover:bg-[#EAECEF] active:scale-[0.98] disabled:opacity-60 transition-all cursor-pointer"
+              >
+                {savedOk ? (
+                  <>
+                    <Check className="w-4.5 h-4.5 text-[#12B76A]" />
+                    <span>Saved to My Slips</span>
+                  </>
+                ) : user ? (
+                  <>
+                    <Bookmark className="w-4.5 h-4.5" />
+                    <span>{saving ? 'Saving…' : 'Save Prediction Slip'}</span>
+                  </>
+                ) : (
+                  <>
+                    <Bookmark className="w-4.5 h-4.5" />
+                    <span>Sign Up to Save Slip</span>
+                  </>
+                )}
+              </button>
+            </div>
+          </div>
+        )}
       </div>
     );
   };
@@ -753,6 +999,11 @@ export function MatchDetailPanel({
                 <div className="text-[14px] text-[#B8BDC7] mt-1">
                   {formatDayLabel(match.date)}
                 </div>
+                {isOverduePre && (
+                  <span className="mt-1.5 px-2.5 py-0.5 rounded-full bg-[#F79009]/15 border border-[#F79009]/35 text-[11px] font-bold text-[#FDB022]">
+                    Delayed · Awaiting feed
+                  </span>
+                )}
               </>
             )}
           </div>
@@ -777,13 +1028,14 @@ export function MatchDetailPanel({
         </div>
       </div>
 
-      {/* Equal-width Tabs (NO horizontal scroll!) */}
-      <div className="grid grid-cols-5 border-b border-white/[0.08] bg-[#121419]">
+      {/* Equal-width 6 Tabs (Info, Predict, Corners, Stats, Lineup, Events) */}
+      <div className="grid grid-cols-6 border-b border-white/[0.08] bg-[#121419]">
         {([
-          { id: 'details', label: 'Details' },
+          { id: 'details', label: 'Info' },
           { id: 'predictions', label: 'Predict' },
-          { id: 'lineups', label: 'Lineups' },
+          { id: 'corners', label: 'Corners' },
           { id: 'stats', label: 'Stats' },
+          { id: 'lineups', label: 'Lineup' },
           { id: 'events', label: 'Events' },
         ] as const).map((t) => {
           const active = tab === t.id;
@@ -792,18 +1044,18 @@ export function MatchDetailPanel({
               key={t.id}
               type="button"
               onClick={() => setTab(t.id)}
-              className={`py-3.5 text-[13px] sm:text-[14px] font-bold relative whitespace-nowrap transition-colors cursor-pointer ${
+              className={`min-h-[44px] py-3 text-[12px] sm:text-[13.5px] font-bold relative whitespace-nowrap shrink-0 transition-colors cursor-pointer ${
                 active ? 'text-white' : 'text-[#8E94A0] hover:text-white'
               }`}
             >
               {t.label}
-              {active && <span className="absolute bottom-0 left-2 right-2 h-[3px] bg-[#758EFF] rounded-full" />}
+              {active && <span className="absolute bottom-0 left-1.5 right-1.5 h-[3px] bg-[#758EFF] rounded-full" />}
             </button>
           );
         })}
       </div>
 
-      {/* Spacious Full-Height Tab Content (no inner scroll trap on mobile!) */}
+      {/* Tab Content (concise, zero long scrolling!) */}
       <div className="p-4 sm:p-5 pb-12 space-y-4 bg-[#000000] flex-1">
         {tab === 'details' && (
           <>
@@ -815,11 +1067,46 @@ export function MatchDetailPanel({
               <ChevronRight className="w-4.5 h-4.5 text-[#8DA2FF] shrink-0" />
             </div>
 
-            {/* Real Odds Card (NO fake trend arrows!) */}
+            {/* Compact Quick Shortcuts to Correct Score & Corners Tabs */}
+            <div className="grid grid-cols-2 gap-2.5">
+              <button
+                type="button"
+                onClick={() => setTab('predictions')}
+                className="rounded-2xl bg-[#15171A] border border-white/[0.07] hover:border-[#758EFF] p-3.5 text-left transition-colors cursor-pointer"
+              >
+                <div className="text-[11.5px] text-[#8E94A0] font-semibold">
+                  {consensus?.totalSites || 36}-Web FT Pick
+                </div>
+                <div className="text-[20px] font-extrabold font-mono-num text-white mt-0.5">
+                  {isPost ? `${match.home.score} - ${match.away.score}` : headlineFtScore}
+                </div>
+                <div className="text-[11.5px] text-[#8DA2FF] font-bold mt-1">
+                  Open Predict →
+                </div>
+              </button>
+
+              <button
+                type="button"
+                onClick={() => setTab('corners')}
+                className="rounded-2xl bg-[#15171A] border border-white/[0.07] hover:border-[#32D583] p-3.5 text-left transition-colors cursor-pointer"
+              >
+                <div className="text-[11.5px] text-[#8E94A0] font-semibold">
+                  Corners & Goal Kicks
+                </div>
+                <div className="text-[20px] font-extrabold font-mono-num text-[#32D583] mt-0.5">
+                  {summary?.tracker?.cornersTotal ?? 0} CK · {summary?.tracker?.goalKicksTotal ?? '—'} GK
+                </div>
+                <div className="text-[11.5px] text-[#32D583] font-bold mt-1">
+                  Open Tracker →
+                </div>
+              </button>
+            </div>
+
+            {/* Real Odds Card */}
             <div className="rounded-3xl bg-[#15171A] border border-white/[0.06] p-5 space-y-3.5">
               <div className="flex items-center justify-between">
                 <span className="text-[16px] font-bold text-white">Full-time Odds</span>
-                <span className="px-2.5 py-1 rounded-full bg-white/[0.07] text-[11px] font-bold text-[#B8BDC7]">
+                <span className="text-[12px] font-semibold text-[#8E94A0]">
                   {hasRealOdds ? match.odds?.provider || 'Live Bookmaker' : 'Fair Model Odds'}
                 </span>
               </div>
@@ -848,7 +1135,7 @@ export function MatchDetailPanel({
               )}
             </div>
 
-            {/* Real Win Probability Widget (NO fake 66k vote counts!) */}
+            {/* Real Win Probability Widget */}
             <div className="rounded-3xl bg-[#15171A] border border-white/[0.06] p-5 space-y-3.5">
               <div>
                 <h3 className="text-[17px] font-bold text-white leading-tight">Who will win?</h3>
@@ -899,12 +1186,36 @@ export function MatchDetailPanel({
                 </button>
               </div>
             </div>
-
-            {renderPredictionsStack()}
           </>
         )}
 
         {tab === 'predictions' && renderPredictionsStack()}
+
+        {tab === 'corners' && (
+          <div className="space-y-4">
+            {renderSetPieceTracker()}
+            {summary?.tracker && (
+              <div className="rounded-3xl bg-[#15171A] border border-white/[0.06] p-5 grid grid-cols-3 gap-3 text-center font-mono-num">
+                <div className="rounded-2xl bg-[#0B0C0E] border border-white/[0.07] py-3 px-2">
+                  <div className="text-[11px] font-sans text-[#8E94A0]">Total Corners</div>
+                  <div className="text-[20px] font-extrabold text-white mt-0.5">{summary.tracker.cornersTotal}</div>
+                </div>
+                <div className="rounded-2xl bg-[#0B0C0E] border border-white/[0.07] py-3 px-2">
+                  <div className="text-[11px] font-sans text-[#8E94A0]">Total Goal Kicks</div>
+                  <div className="text-[20px] font-extrabold text-white mt-0.5">
+                    {summary.tracker.goalKicksTotal ?? '—'}
+                  </div>
+                </div>
+                <div className="rounded-2xl bg-[#0B0C0E] border border-white/[0.07] py-3 px-2">
+                  <div className="text-[11px] font-sans text-[#8E94A0]">Combined Total</div>
+                  <div className="text-[20px] font-extrabold text-[#32D583] mt-0.5">
+                    {summary.tracker.cornersTotal + (summary.tracker.goalKicksTotal ?? 0)}
+                  </div>
+                </div>
+              </div>
+            )}
+          </div>
+        )}
 
         {tab === 'stats' && (
           <div className="rounded-3xl bg-[#15171A] border border-white/[0.06] p-5">

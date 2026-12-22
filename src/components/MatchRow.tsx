@@ -32,6 +32,13 @@ export const MatchRow = memo(function MatchRow({
   const isPost = match.state === 'post';
   const isPostponed = match.shortDetail.toLowerCase().includes('postp');
   const isHT = isLive && match.shortDetail.toUpperCase().includes('HT');
+  const kickoffMs = new Date(match.date).getTime();
+  const isOverdue =
+    !isLive &&
+    !isPost &&
+    !isPostponed &&
+    Number.isFinite(kickoffMs) &&
+    Date.now() - kickoffMs >= 15 * 60_000;
 
   const timeLabel = isLive
     ? isHT
@@ -71,13 +78,20 @@ export const MatchRow = memo(function MatchRow({
             </span>
           </>
         ) : (
-          <span
-            className={`text-[13.5px] font-semibold whitespace-nowrap ${
-              isPost ? 'text-[#8E94A0]' : 'text-[#C4CBD6]'
-            }`}
-          >
-            {timeLabel}
-          </span>
+          <>
+            <span
+              className={`text-[13.5px] font-semibold whitespace-nowrap ${
+                isPost ? 'text-[#8E94A0]' : 'text-[#C4CBD6]'
+              }`}
+            >
+              {timeLabel}
+            </span>
+            {isOverdue && (
+              <span className="text-[10px] font-bold text-[#FDB022] mt-1 tracking-wide">
+                Delayed
+              </span>
+            )}
+          </>
         )}
       </div>
 
