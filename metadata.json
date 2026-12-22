@@ -1,0 +1,6 @@
+{
+  "name": "CorrectSofa",
+  "description": "Live football score tracker with real-time match stats and first-half, second-half, and full-time correct score predictions.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

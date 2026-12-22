@@ -1,0 +1,245 @@
+export type MatchState = 'pre' | 'in' | 'post';
+
+export interface TeamInfo {
+  id: string;
+  name: string;
+  shortName: string;
+  abbreviation: string;
+  logo: string;
+  color: string;
+  score: number;
+  form: string;
+  record: string;
+  firstHalfScore: number | null;
+}
+
+export interface MatchOdds {
+  provider: string;
+  homeMoneyline: number | null;
+  awayMoneyline: number | null;
+  drawMoneyline: number | null;
+  overUnderLine: number | null;
+  overOdds: number | null;
+  underOdds: number | null;
+  details: string;
+}
+
+export interface MatchIncident {
+  id: string;
+  type: string;
+  minute: string;
+  teamId: string;
+  playerName: string;
+  isGoal: boolean;
+  isYellowCard: boolean;
+  isRedCard: boolean;
+  isPenalty: boolean;
+  isOwnGoal: boolean;
+}
+
+export interface MatchItem {
+  id: string;
+  date: string;
+  name: string;
+  shortName: string;
+  leagueId: string;
+  leagueSlug: string;
+  leagueName: string;
+  country: string;
+  roundName: string;
+  state: MatchState;
+  statusName: string;
+  statusDetail: string;
+  shortDetail: string;
+  displayClock: string;
+  period: number;
+  venue: string;
+  broadcast: string;
+  home: TeamInfo;
+  away: TeamInfo;
+  odds: MatchOdds | null;
+  incidents: MatchIncident[];
+}
+
+export interface ScoreOption {
+  home: number;
+  away: number;
+  label: string;
+  probability: number;
+}
+
+export interface MatchPrediction {
+  expectedHome: number;
+  expectedAway: number;
+  expected1HHome: number;
+  expected1HAway: number;
+  expected2HHome: number;
+  expected2HAway: number;
+  firstHalfPick: ScoreOption;
+  firstHalfOptions: ScoreOption[];
+  secondHalfPick: ScoreOption;
+  secondHalfOptions: ScoreOption[];
+  fullTimePick: ScoreOption;
+  fullTimeOptions: ScoreOption[];
+  matrix: number[][];
+  probHomeWin: number;
+  probDraw: number;
+  probAwayWin: number;
+  probBttsYes: number;
+  probBttsNo: number;
+  ggNgPick: 'GG (Yes)' | 'NG (No)';
+  prob1X: number;
+  probX2: number;
+  prob12: number;
+  doubleChanceBest: { code: '1X' | 'X2' | '12'; label: string; probability: number };
+  probHomeDnb: number;
+  probAwayDnb: number;
+  prob1HOver05: number;
+  prob1HOver15: number;
+  probOver15: number;
+  probOver25: number;
+  probOver35: number;
+  winnerPick: { code: '1' | 'X' | '2'; label: string; probability: number };
+  safePick: { market: string; pick: string; probability: number };
+  htFtPick: string;
+  htFtProbability: number;
+  htFtOptions: { code: string; label: string; probability: number }[];
+  confidence: number;
+  confidenceLabel: 'High' | 'Medium' | 'Balanced';
+  modelSource: 'Market Odds + Form' | 'Form & Record Model' | 'Live In-Play Model';
+  isLiveAdjusted: boolean;
+  lockedFirstHalf: string | null;
+}
+
+export interface TeamSearchResult {
+  id: string;
+  name: string;
+  subtitle: string;
+  leagueSlug: string;
+  logo: string;
+}
+
+export interface WebsiteVote {
+  site: string;
+  url: string;
+  firstHalfScore: string;
+  secondHalfScore: string;
+  fullTimeScore: string;
+  winnerPick: '1' | 'X' | '2' | '';
+  bttsPick: 'GG' | 'NG' | '';
+  note: string;
+}
+
+export interface ScoreTallyItem {
+  score: string;
+  votes: number;
+  percent: number;
+}
+
+export interface ConsensusPrediction {
+  matchId: string;
+  homeName: string;
+  awayName: string;
+  totalSites: number;
+  ftConsensus: ScoreTallyItem | null;
+  ftBreakdown: ScoreTallyItem[];
+  htConsensus: ScoreTallyItem | null;
+  shConsensus: ScoreTallyItem | null;
+  winnerConsensus: { pick: '1' | 'X' | '2'; label: string; votes: number; total: number } | null;
+  bttsConsensus: { pick: 'GG' | 'NG'; votes: number; total: number } | null;
+  votes: WebsiteVote[];
+  sources: Array<{ title: string; url: string }>;
+  updatedAt: string;
+  status: 'ok' | 'limited' | 'error';
+  message?: string;
+}
+
+export interface TeamSchedulePayload {
+  team: {
+    id: string;
+    name: string;
+    abbreviation: string;
+    leagueName: string;
+    leagueSlug: string;
+    logo: string;
+    color: string;
+    record: string;
+    standingSummary: string;
+    form: string;
+  };
+  upcoming: MatchItem[];
+  recent: MatchItem[];
+}
+
+export interface StatPair {
+  name: string;
+  label: string;
+  homeValue: string;
+  awayValue: string;
+  homeNum: number;
+  awayNum: number;
+}
+
+export interface LineupPlayer {
+  id: string;
+  name: string;
+  jersey: string;
+  position: string;
+  starter: boolean;
+}
+
+export interface MatchSummary {
+  matchId: string;
+  leagueName: string;
+  leagueSlug: string;
+  homeFormation: string;
+  awayFormation: string;
+  stats: StatPair[];
+  homeLineup: LineupPlayer[];
+  awayLineup: LineupPlayer[];
+  incidents: MatchIncident[];
+  h2hNotes: string[];
+}
+
+export interface StandingRow {
+  rank: number;
+  teamId: string;
+  teamName: string;
+  logo: string;
+  played: number;
+  won: number;
+  drawn: number;
+  lost: number;
+  goalsFor: number;
+  goalsAgainst: number;
+  goalDiff: number;
+  points: number;
+  note: string;
+}
+
+export interface AppUser {
+  id: string;
+  username: string;
+  sportyBetNumber: string;
+  email?: string;
+  authProvider: 'sportybet' | 'google';
+  createdAt: string;
+}
+
+export interface SavedSlip {
+  id: string;
+  ownerId: string;
+  matchId: string;
+  matchLabel: string;
+  leagueName: string;
+  matchDate: string;
+  homeName: string;
+  awayName: string;
+  firstHalfPick: string;
+  secondHalfPick: string;
+  fullTimePick: string;
+  confidence: number;
+  stakeNote: string;
+  status: 'pending' | 'won' | 'lost';
+  createdAt: number;
+}

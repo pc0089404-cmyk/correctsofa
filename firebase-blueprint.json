@@ -1,0 +1,169 @@
+{
+  "entities": {
+    "UserProfile": {
+      "title": "UserProfile",
+      "description": "Private user account profile storing SportyBet account number and display username.",
+      "type": "object",
+      "properties": {
+        "ownerId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "username": {
+          "type": "string",
+          "minLength": 3,
+          "maxLength": 24,
+          "pattern": "^[a-zA-Z0-9_]+$"
+        },
+        "sportyBetNumber": {
+          "type": "string",
+          "minLength": 7,
+          "maxLength": 16,
+          "pattern": "^\\+?[0-9]{7,15}$"
+        },
+        "email": {
+          "type": "string",
+          "format": "email",
+          "maxLength": 160
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": ["ownerId", "username", "sportyBetNumber", "createdAt", "updatedAt"]
+    },
+    "PredictionSlip": {
+      "title": "PredictionSlip",
+      "description": "A user's saved first-half, second-half, and full-time correct score prediction slip.",
+      "type": "object",
+      "properties": {
+        "ownerId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "matchId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 32,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "matchLabel": {
+          "type": "string",
+          "minLength": 3,
+          "maxLength": 120
+        },
+        "leagueName": {
+          "type": "string",
+          "maxLength": 80
+        },
+        "matchDate": {
+          "type": "string",
+          "maxLength": 40
+        },
+        "homeName": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 60
+        },
+        "awayName": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 60
+        },
+        "firstHalfPick": {
+          "type": "string",
+          "minLength": 3,
+          "maxLength": 12
+        },
+        "secondHalfPick": {
+          "type": "string",
+          "minLength": 3,
+          "maxLength": 12
+        },
+        "fullTimePick": {
+          "type": "string",
+          "minLength": 3,
+          "maxLength": 12
+        },
+        "confidence": {
+          "type": "number"
+        },
+        "stakeNote": {
+          "type": "string",
+          "maxLength": 140
+        },
+        "status": {
+          "type": "string",
+          "enum": ["pending", "won", "lost"]
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": [
+        "ownerId",
+        "matchId",
+        "matchLabel",
+        "leagueName",
+        "matchDate",
+        "homeName",
+        "awayName",
+        "firstHalfPick",
+        "secondHalfPick",
+        "fullTimePick",
+        "confidence",
+        "stakeNote",
+        "status",
+        "createdAt"
+      ]
+    },
+    "FavoriteMatch": {
+      "title": "FavoriteMatch",
+      "description": "A pinned/favorite football match saved by the user.",
+      "type": "object",
+      "properties": {
+        "ownerId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "matchId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 32,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": ["ownerId", "matchId", "createdAt"]
+    }
+  },
+  "firestore": {
+    "/users/{userId}": {
+      "schema": { "$ref": "#/entities/UserProfile" },
+      "description": "Private user account profile containing SportyBet number and username."
+    },
+    "/users/{userId}/slips/{slipId}": {
+      "schema": { "$ref": "#/entities/PredictionSlip" },
+      "description": "User's saved 1H, 2H, and FT correct score prediction slips."
+    },
+    "/users/{userId}/favorites/{matchId}": {
+      "schema": { "$ref": "#/entities/FavoriteMatch" },
+      "description": "User's pinned favorite football matches."
+    }
+  }
+}

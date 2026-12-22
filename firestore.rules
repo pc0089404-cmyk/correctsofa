@@ -1,0 +1,137 @@
+rules_version = '2';
+
+service cloud.firestore {
+  match /databases/{database}/documents {
+    // Global default-deny safety net
+    match /{document=**} {
+      allow read, write: if false;
+    }
+
+    function isValidId(id) {
+      return id is string && id.size() > 0 && id.size() <= 128 && id.matches('^[a-zA-Z0-9_\\-]+$');
+    }
+
+    function incoming() {
+      return request.resource.data;
+    }
+
+    function existing() {
+      return resource.data;
+    }
+
+    function isSignedIn() {
+      return request.auth != null;
+    }
+
+    function isVerified() {
+      return isSignedIn() && request.auth.token.email_verified == true;
+    }
+
+    function isOwner(userId) {
+      return isSignedIn() && request.auth.uid == userId;
+    }
+
+    function isValidUserProfile(data, userId) {
+      return data.keys().hasAll(['ownerId', 'username', 'sportyBetNumber', 'createdAt', 'updatedAt'])
+        && data.keys().hasOnly(['ownerId', 'username', 'sportyBetNumber', 'email', 'createdAt', 'updatedAt'])
+        && data.ownerId is string && data.ownerId == request.auth.uid && data.ownerId == userId
+        && data.ownerId.size() > 0 && data.ownerId.size() <= 128
+        && data.username is string && data.username.size() >= 3 && data.username.size() <= 24
+        && data.username.matches('^[a-zA-Z0-9_]+$')
+        && data.sportyBetNumber is string && data.sportyBetNumber.size() >= 7 && data.sportyBetNumber.size() <= 16
+        && data.sportyBetNumber.matches('^\\+?[0-9]{7,15}$')
+        && (!('email' in data) || (data.email is string && data.email.size() <= 160))
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidPredictionSlip(data, userId) {
+      return data.keys().hasAll([
+          'ownerId', 'matchId', 'matchLabel', 'leagueName', 'matchDate',
+          'homeName', 'awayName', 'firstHalfPick', 'secondHalfPick',
+          'fullTimePick', 'confidence', 'stakeNote', 'status', 'createdAt'
+        ])
+        && data.keys().hasOnly([
+          'ownerId', 'matchId', 'matchLabel', 'leagueName', 'matchDate',
+          'homeName', 'awayName', 'firstHalfPick', 'secondHalfPick',
+          'fullTimePick', 'confidence', 'stakeNote', 'status', 'createdAt'
+        ])
+        && data.ownerId is string && data.ownerId == request.auth.uid && data.ownerId == userId
+        && data.ownerId.size() > 0 && data.ownerId.size() <= 128
+        && data.matchId is string && data.matchId.size() > 0 && data.matchId.size() <= 32
+        && data.matchId.matches('^[a-zA-Z0-9_\\-]+$')
+        && data.matchLabel is string && data.matchLabel.size() >= 3 && data.matchLabel.size() <= 120
+        && data.leagueName is string && data.leagueName.size() <= 80
+        && data.matchDate is string && data.matchDate.size() <= 40
+        && data.homeName is string && data.homeName.size() >= 1 && data.homeName.size() <= 60
+        && data.awayName is string && data.awayName.size() >= 1 && data.awayName.size() <= 60
+        && data.firstHalfPick is string && data.firstHalfPick.size() >= 3 && data.firstHalfPick.size() <= 12
+        && data.secondHalfPick is string && data.secondHalfPick.size() >= 3 && data.secondHalfPick.size() <= 12
+        && data.fullTimePick is string && data.fullTimePick.size() >= 3 && data.fullTimePick.size() <= 12
+        && data.confidence is number && data.confidence >= 0 && data.confidence <= 100
+        && data.stakeNote is string && data.stakeNote.size() <= 140
+        && data.status is string && data.status in ['pending', 'won', 'lost']
+        && data.createdAt is timestamp;
+    }
+
+    function isValidFavoriteMatch(data, userId, matchId) {
+      return data.keys().hasAll(['ownerId', 'matchId', 'createdAt'])
+        && data.keys().hasOnly(['ownerId', 'matchId', 'createdAt'])
+        && data.ownerId is string && data.ownerId == request.auth.uid && data.ownerId == userId
+        && data.ownerId.size() > 0 && data.ownerId.size() <= 128
+        && data.matchId is string && data.matchId == matchId
+        && data.matchId.size() > 0 && data.matchId.size() <= 32
+        && data.matchId.matches('^[a-zA-Z0-9_\\-]+$')
+        && data.createdAt is timestamp;
+    }
+
+    // Strict owner-only PII isolation on user profiles
+    match /users/{userId} {
+      allow get: if isValidId(userId) && isOwner(userId);
+      allow list: if false;
+      allow create: if isVerified() && isValidId(userId) && isOwner(userId)
+        && isValidUserProfile(incoming(), userId)
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time;
+      allow update: if isVerified() && isValidId(userId) && isOwner(userId)
+        && isValidUserProfile(incoming(), userId)
+        && incoming().ownerId == existing().ownerId
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && incoming().diff(existing()).affectedKeys().hasOnly(['username', 'sportyBetNumber', 'email', 'updatedAt']);
+      allow delete: if isVerified() && isValidId(userId) && isOwner(userId);
+
+      // Saved prediction slips scoped strictly to owning user
+      match /slips/{slipId} {
+        allow get: if isValidId(userId) && isValidId(slipId) && isOwner(userId);
+        allow list: if isOwner(userId) && resource.data.ownerId == request.auth.uid;
+        allow create: if isVerified() && isValidId(userId) && isValidId(slipId) && isOwner(userId)
+          && isValidPredictionSlip(incoming(), userId)
+          && incoming().status == 'pending'
+          && incoming().createdAt == request.time;
+        allow update: if isVerified() && isValidId(userId) && isValidId(slipId) && isOwner(userId)
+          && isValidPredictionSlip(incoming(), userId)
+          && existing().status == 'pending'
+          && incoming().ownerId == existing().ownerId
+          && incoming().matchId == existing().matchId
+          && incoming().createdAt == existing().createdAt
+          && (
+            (incoming().diff(existing()).affectedKeys().hasOnly(['stakeNote'])) ||
+            (incoming().status in ['won', 'lost'] && incoming().diff(existing()).affectedKeys().hasOnly(['status']))
+          );
+        allow delete: if isVerified() && isValidId(userId) && isValidId(slipId) && isOwner(userId);
+      }
+
+      // Pinned favorite matches scoped strictly to owning user
+      match /favorites/{matchId} {
+        allow get: if isValidId(userId) && isValidId(matchId) && isOwner(userId);
+        allow list: if isOwner(userId) && resource.data.ownerId == request.auth.uid;
+        allow create: if isVerified() && isValidId(userId) && isValidId(matchId) && isOwner(userId)
+          && isValidFavoriteMatch(incoming(), userId, matchId)
+          && incoming().createdAt == request.time;
+        allow update: if false;
+        allow delete: if isVerified() && isValidId(userId) && isValidId(matchId) && isOwner(userId);
+      }
+    }
+  }
+}
