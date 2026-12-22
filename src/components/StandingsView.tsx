@@ -2,6 +2,7 @@ import { useEffect, useState } from 'react';
 import { ArrowLeft, RefreshCw } from 'lucide-react';
 import { StandingRow } from '../types';
 import { TeamCrest } from './TeamCrest';
+import { apiFetch } from '../lib/api';
 
 const STANDINGS_LEAGUES = [
   { slug: 'eng.1', label: 'Premier League', country: 'England' },
@@ -32,7 +33,7 @@ export function StandingsView({ onBack }: StandingsViewProps) {
     setLoading(true);
     setError('');
     try {
-      const res = await fetch(`/api/standings?league=${encodeURIComponent(target)}`);
+      const res = await apiFetch(`/api/standings?league=${encodeURIComponent(target)}`);
       const data = await res.json();
       if (!res.ok) {
         setError(data?.error || 'Could not load standings.');

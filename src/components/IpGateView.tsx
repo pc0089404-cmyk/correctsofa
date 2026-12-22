@@ -2,6 +2,7 @@ import React, { useState } from 'react';
 import { Lock, ArrowRight, AlertCircle, Send, ShieldCheck, Loader2 } from 'lucide-react';
 import { CorrectSofaLogo } from './CorrectSofaLogo';
 import { primeAudioContext } from '../lib/notifications';
+import { apiFetch } from '../lib/api';
 
 interface IpGateViewProps {
   onVerified: (token: string) => void;
@@ -33,7 +34,7 @@ export function IpGateView({ onVerified }: IpGateViewProps) {
     setErrorMsg(null);
 
     try {
-      const res = await fetch('/api/access/verify', {
+      const res = await apiFetch('/api/access/verify', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ ipCode: cleaned }),
@@ -111,6 +112,9 @@ export function IpGateView({ onVerified }: IpGateViewProps) {
                 type="text"
                 inputMode="numeric"
                 autoComplete="one-time-code"
+                autoCapitalize="off"
+                autoCorrect="off"
+                spellCheck={false}
                 placeholder="Enter your IP number"
                 value={ipCode}
                 onChange={(e) => {

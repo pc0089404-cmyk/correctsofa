@@ -3,6 +3,7 @@ import { ArrowLeft, Calendar, MapPin } from 'lucide-react';
 import { MatchItem, MatchPrediction, TeamSchedulePayload } from '../types';
 import { computeMatchPrediction } from '../lib/predictions';
 import { TeamCrest } from './TeamCrest';
+import { apiFetch } from '../lib/api';
 
 interface TeamProfileViewProps {
   teamId: string;
@@ -40,7 +41,7 @@ export function TeamProfileView({ teamId, initialName, initialLogo, onBack, onSe
     setLoading(true);
     setError('');
     setTab('upcoming');
-    fetch(`/api/teams/${encodeURIComponent(teamId)}/schedule`)
+    apiFetch(`/api/teams/${encodeURIComponent(teamId)}/schedule`)
       .then(async (res) => {
         const json = await res.json();
         if (!res.ok) throw new Error(json?.error || 'Could not load club schedule.');

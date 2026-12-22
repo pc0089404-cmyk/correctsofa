@@ -15,6 +15,7 @@ import {
 } from 'lucide-react';
 import { AppUser, ConsensusPrediction, MatchItem, MatchPrediction, MatchSummary } from '../types';
 import { TeamCrest } from './TeamCrest';
+import { apiFetch } from '../lib/api';
 
 interface MatchDetailPanelProps {
   match: MatchItem;
@@ -158,7 +159,7 @@ export function MatchDetailPanel({
     let cancelled = false;
     const loadSummary = (quiet = false) => {
       if (!quiet) setSummaryLoading(true);
-      fetch(`/api/matches/${encodeURIComponent(match.id)}/summary`)
+      apiFetch(`/api/matches/${encodeURIComponent(match.id)}/summary`)
         .then((res) => (res.ok ? res.json() : null))
         .then((data) => {
           if (!cancelled && data) setSummary(data);
@@ -199,7 +200,7 @@ export function MatchDetailPanel({
       setConsensusLoading(true);
       setConsensusError('');
       try {
-        const res = await fetch(`/api/matches/${encodeURIComponent(match.id)}/consensus`, {
+        const res = await apiFetch(`/api/matches/${encodeURIComponent(match.id)}/consensus`, {
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
           body: JSON.stringify({

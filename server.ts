@@ -445,10 +445,36 @@ async function startServer() {
   const app = express();
   app.use(express.json({ limit: '100kb' }));
 
-  // Minimal security headers compatible with iframe preview
-  app.use((_req, res, next) => {
+  // Minimal security headers + APK/Capacitor CORS support for /api/* routes
+  app.use((req, res, next) => {
     res.setHeader('X-Content-Type-Options', 'nosniff');
     res.setHeader('Referrer-Policy', 'strict-origin-when-cross-origin');
+
+    if (req.path.startsWith('/api/')) {
+      const origin = typeof req.headers.origin === 'string' ? req.headers.origin : '';
+      const isAllowedApkOrigin =
+        !origin ||
+        origin === 'null' ||
+        origin.startsWith('file://') ||
+        origin.startsWith('capacitor://') ||
+        origin.startsWith('ionic://') ||
+        /^https?:\/\/(localhost|127\.0\.0\.1)(:\d+)?$/i.test(origin) ||
+        origin === 'https://appassets.androidplatform.net' ||
+        /^https:\/\/[a-z0-9.-]+\.run\.app$/i.test(origin);
+
+      if (isAllowedApkOrigin) {
+        res.setHeader('Access-Control-Allow-Origin', origin && origin !== 'null' ? origin : '*');
+        res.setHeader('Vary', 'Origin');
+        res.setHeader('Access-Control-Allow-Methods', 'GET, POST, DELETE, OPTIONS');
+        res.setHeader('Access-Control-Allow-Headers', 'Content-Type, Authorization, X-Access-Token');
+        res.setHeader('Access-Control-Max-Age', '86400');
+      }
+
+      if (req.method === 'OPTIONS') {
+        res.status(204).end();
+        return;
+      }
+    }
     next();
   });
 
@@ -750,7 +776,13 @@ async function startServer() {
   }
 
   // ---- IP Access Code Gate Verification (constant-time comparison, never exposed in client bundle) ----
-  const ACCESS_IP_CODE = (process.env.ACCESS_IP_CODE || '901306171268863').replace(/[\s\u200B-\u200D\uFEFF-]+/g, '').trim();
+  const ACCESS_IP_CODE = (process.env.ACCESS_IP_CODE || '9130619155').replace(/[\s\u200B-\u200D\uFEFF-]+/g, '').trim();
+  // Derived from the active IP code + server key so APK & Cloud Run instances validate tokens consistently
+  // and changing ACCESS_IP_CODE automatically invalidates prior access tokens.
+  const ACCESS_TOKEN_SECRET = crypto
+    .createHmac('sha256', process.env.SESSION_SECRET || 'CorrectSofa-IP-Access-Gate-v2')
+    .update(ACCESS_IP_CODE)
+    .digest();
 
   function normalizeIpInput(raw: string): string {
     return raw.replace(/[\s\u200B-\u200D\uFEFF-]+/g, '').trim();
@@ -766,7 +798,7 @@ async function startServer() {
 
   function signAccessToken(): string {
     const payload = Buffer.from(JSON.stringify({ access: true, iat: Date.now() }), 'utf-8').toString('base64url');
-    const sig = crypto.createHmac('sha256', SESSION_SECRET).update(payload).digest('base64url');
+    const sig = crypto.createHmac('sha256', ACCESS_TOKEN_SECRET).update(payload).digest('base64url');
     return `${payload}.${sig}`;
   }
 
@@ -774,7 +806,7 @@ async function startServer() {
     const parts = token.split('.');
     if (parts.length !== 2) return false;
     const [encoded, sig] = parts;
-    const expected = crypto.createHmac('sha256', SESSION_SECRET).update(encoded).digest('base64url');
+    const expected = crypto.createHmac('sha256', ACCESS_TOKEN_SECRET).update(encoded).digest('base64url');
     const a = Buffer.from(sig);
     const b = Buffer.from(expected);
     if (a.length !== b.length || !crypto.timingSafeEqual(a, b)) return false;
