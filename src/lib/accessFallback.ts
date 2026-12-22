@@ -1,6 +1,10 @@
 const GATE_SALT = 'CorrectSofa-Gate-Salt-v2:';
 const EXPECTED_GATE_DIGEST = '163fed5773cc3cd55f4793539742ee3cca0f2625c81dea2b485d65f63c972771';
+const EXPECTED_TEMP_GATE_DIGEST = '4a25318f83f4670641625c6dc65ca163e65dbf214833b888d931ade000bfb3de';
 const LOCAL_TOKEN_PREFIX = 'local-gate:';
+const LOCAL_TEMP_TOKEN_PREFIX = 'local-gate-temp:';
+const TEMP_GATE_TTL_MS = 7 * 60 * 60 * 1000;
+const TEMP_FALLBACK_EXP_STORAGE_KEY = 'correctsofa-temp-gate-exp-4a25318f';
 
 const K = new Uint32Array([
   0x428a2f98, 0x71374491, 0xb5c0fbcf, 0xe9b5dba5, 0x3956c25b, 0x59f111f1, 0x923f82a4, 0xab1c5ed5,
@@ -108,19 +112,88 @@ export function computeGateDigest(cleanedDigits: string): string {
   return h;
 }
 
-export function verifyAccessCodeFallback(cleanedDigits: string): string | null {
-  if (!cleanedDigits) return null;
+function getOrCreateTempFallbackDeadline(): number {
+  let existing = 0;
+  try {
+    const raw = window.localStorage.getItem(TEMP_FALLBACK_EXP_STORAGE_KEY);
+    const n = Number(raw);
+    if (Number.isFinite(n) && n > 0) existing = n;
+  } catch {
+    existing = 0;
+  }
+  if (existing > 0) return existing;
+
+  const expiresAt = Date.now() + TEMP_GATE_TTL_MS;
+  try {
+    window.localStorage.setItem(TEMP_FALLBACK_EXP_STORAGE_KEY, String(expiresAt));
+  } catch {
+    // ignore storage limits
+  }
+  return expiresAt;
+}
+
+export interface FallbackVerifyResult {
+  token: string | null;
+  expired: boolean;
+  remainingMs: number | null;
+}
+
+export function verifyAccessCodeFallbackDetailed(cleanedDigits: string): FallbackVerifyResult {
+  if (!cleanedDigits) return { token: null, expired: false, remainingMs: null };
   const digest = computeGateDigest(cleanedDigits);
   if (digest === EXPECTED_GATE_DIGEST) {
-    return `${LOCAL_TOKEN_PREFIX}${digest}`;
+    return { token: `${LOCAL_TOKEN_PREFIX}${digest}`, expired: false, remainingMs: null };
   }
-  return null;
+  if (digest === EXPECTED_TEMP_GATE_DIGEST) {
+    const expiresAt = getOrCreateTempFallbackDeadline();
+    const remainingMs = expiresAt - Date.now();
+    if (remainingMs <= 0) {
+      return { token: null, expired: true, remainingMs: 0 };
+    }
+    return {
+      token: `${LOCAL_TEMP_TOKEN_PREFIX}${digest}:${expiresAt}`,
+      expired: false,
+      remainingMs,
+    };
+  }
+  return { token: null, expired: false, remainingMs: null };
+}
+
+export function verifyAccessCodeFallback(cleanedDigits: string): string | null {
+  return verifyAccessCodeFallbackDetailed(cleanedDigits).token;
 }
 
 export function isLocalFallbackToken(token: string): boolean {
-  return token.startsWith(LOCAL_TOKEN_PREFIX);
+  return token.startsWith(LOCAL_TOKEN_PREFIX) || token.startsWith(LOCAL_TEMP_TOKEN_PREFIX);
+}
+
+export function checkLocalFallbackToken(token: string): {
+  ok: boolean;
+  expired: boolean;
+  remainingMs: number | null;
+} {
+  if (token === `${LOCAL_TOKEN_PREFIX}${EXPECTED_GATE_DIGEST}`) {
+    return { ok: true, expired: false, remainingMs: null };
+  }
+  if (token.startsWith(LOCAL_TEMP_TOKEN_PREFIX)) {
+    const rest = token.slice(LOCAL_TEMP_TOKEN_PREFIX.length);
+    const [digest, expStr] = rest.split(':');
+    if (digest !== EXPECTED_TEMP_GATE_DIGEST) {
+      return { ok: false, expired: false, remainingMs: null };
+    }
+    const expNum = Number(expStr);
+    if (!Number.isFinite(expNum) || expNum <= 0) {
+      return { ok: false, expired: true, remainingMs: 0 };
+    }
+    const remainingMs = expNum - Date.now();
+    if (remainingMs <= 0) {
+      return { ok: false, expired: true, remainingMs: 0 };
+    }
+    return { ok: true, expired: false, remainingMs };
+  }
+  return { ok: false, expired: false, remainingMs: null };
 }
 
 export function verifyLocalFallbackToken(token: string): boolean {
-  return token === `${LOCAL_TOKEN_PREFIX}${EXPECTED_GATE_DIGEST}`;
+  return checkLocalFallbackToken(token).ok;
 }

@@ -2,10 +2,11 @@ import React, { useState } from 'react';
 import { Lock, ArrowRight, AlertCircle, Send, ShieldCheck, Loader2 } from 'lucide-react';
 import { CorrectSofaLogo } from './CorrectSofaLogo';
 import { primeAudioContext } from '../lib/notifications';
-import { normalizeAccessDigits, verifyAccessCodeFallback } from '../lib/accessFallback';
+import { normalizeAccessDigits, verifyAccessCodeFallbackDetailed } from '../lib/accessFallback';
 
 interface IpGateViewProps {
-  onVerified: (token: string) => void;
+  initialExpiredNotice?: string | null;
+  onVerified: (token: string, remainingMs?: number | null) => void;
 }
 
 const TELEGRAM_HANDLE = '@life682728';
@@ -18,7 +19,9 @@ interface VerifyApiResult {
   reachedServer: boolean;
   ok: boolean;
   wrongCode: boolean;
+  expired?: boolean;
   accessToken?: string;
+  remainingMs?: number | null;
   error?: string;
 }
 
@@ -44,7 +47,14 @@ async function tryServerVerify(cleaned: string): Promise<VerifyApiResult> {
     try {
       const res = await attempt();
       const rawText = await res.text();
-      let data: { ok?: boolean; accessToken?: string; error?: string; wrongCode?: boolean } | null = null;
+      let data: {
+        ok?: boolean;
+        accessToken?: string;
+        remainingMs?: number | null;
+        expired?: boolean;
+        error?: string;
+        wrongCode?: boolean;
+      } | null = null;
       try {
         const parsed = JSON.parse(rawText);
         if (parsed && typeof parsed === 'object' && ('ok' in parsed || 'error' in parsed)) {
@@ -60,7 +70,23 @@ async function tryServerVerify(cleaned: string): Promise<VerifyApiResult> {
       }
 
       if (res.ok && data.ok && data.accessToken) {
-        return { reachedServer: true, ok: true, wrongCode: false, accessToken: data.accessToken };
+        return {
+          reachedServer: true,
+          ok: true,
+          wrongCode: false,
+          accessToken: data.accessToken,
+          remainingMs: typeof data.remainingMs === 'number' ? data.remainingMs : null,
+        };
+      }
+
+      if (data.expired) {
+        return {
+          reachedServer: true,
+          ok: false,
+          wrongCode: false,
+          expired: true,
+          error: data.error || 'This IP number has expired after 7 hours and can no longer be used.',
+        };
       }
 
       if (res.status === 401 || data.wrongCode) {
@@ -88,11 +114,12 @@ async function tryServerVerify(cleaned: string): Promise<VerifyApiResult> {
   return { reachedServer: false, ok: false, wrongCode: false };
 }
 
-export function IpGateView({ onVerified }: IpGateViewProps) {
+export function IpGateView({ initialExpiredNotice, onVerified }: IpGateViewProps) {
   const [ipCode, setIpCode] = useState('');
   const [submitting, setSubmitting] = useState(false);
-  const [errorMsg, setErrorMsg] = useState<string | null>(null);
+  const [errorMsg, setErrorMsg] = useState<string | null>(initialExpiredNotice || null);
   const [isWrongCodeError, setIsWrongCodeError] = useState(false);
+  const [isExpiredError, setIsExpiredError] = useState(Boolean(initialExpiredNotice));
   const [shake, setShake] = useState(false);
 
   const handleSubmit = async (e: React.FormEvent) => {
@@ -100,6 +127,7 @@ export function IpGateView({ onVerified }: IpGateViewProps) {
     const cleaned = normalizeAccessDigits(ipCode);
     if (!cleaned) {
       setIsWrongCodeError(false);
+      setIsExpiredError(false);
       setErrorMsg('Please enter your IP number to continue.');
       return;
     }
@@ -109,15 +137,17 @@ export function IpGateView({ onVerified }: IpGateViewProps) {
     setSubmitting(true);
     setErrorMsg(null);
     setIsWrongCodeError(false);
+    setIsExpiredError(false);
 
     try {
       const serverResult = await tryServerVerify(cleaned);
       if (serverResult.reachedServer) {
         if (serverResult.ok && serverResult.accessToken) {
-          onVerified(serverResult.accessToken);
+          onVerified(serverResult.accessToken, serverResult.remainingMs ?? null);
           return;
         }
         setIsWrongCodeError(serverResult.wrongCode);
+        setIsExpiredError(Boolean(serverResult.expired));
         setErrorMsg(
           serverResult.error ||
             'Wrong IP number. Contact the admin to get your iPhone code for 2,500.'
@@ -129,13 +159,23 @@ export function IpGateView({ onVerified }: IpGateViewProps) {
 
       // Server endpoint blocked/redirected by proxy, iframe cookie check, or offline APK wrapper:
       // verify against salted iterated SHA-256 digest without exposing plaintext code in client code.
-      const fallbackToken = verifyAccessCodeFallback(cleaned);
-      if (fallbackToken) {
-        onVerified(fallbackToken);
+      const fallback = verifyAccessCodeFallbackDetailed(cleaned);
+      if (fallback.token) {
+        onVerified(fallback.token, fallback.remainingMs);
+        return;
+      }
+
+      if (fallback.expired) {
+        setIsWrongCodeError(false);
+        setIsExpiredError(true);
+        setErrorMsg('This IP number has expired after 7 hours and can no longer be used.');
+        setShake(true);
+        setTimeout(() => setShake(false), 450);
         return;
       }
 
       setIsWrongCodeError(true);
+      setIsExpiredError(false);
       setErrorMsg('Wrong IP number. Contact the admin to get your iPhone code for 2,500.');
       setShake(true);
       setTimeout(() => setShake(false), 450);
@@ -241,7 +281,7 @@ export function IpGateView({ onVerified }: IpGateViewProps) {
                 <AlertCircle className="w-4 h-4 text-[#F97066] shrink-0 mt-0.5" />
                 <div className="text-[12.5px] leading-snug text-[#FEE4E2] font-medium">
                   <p className="font-bold text-[#F97066] mb-0.5">
-                    {isWrongCodeError ? 'Wrong IP Number' : 'Verification Error'}
+                    {isExpiredError ? 'IP Expired' : isWrongCodeError ? 'Wrong IP Number' : 'Verification Error'}
                   </p>
                   {isWrongCodeError ? (
                     <p>
@@ -254,7 +294,7 @@ export function IpGateView({ onVerified }: IpGateViewProps) {
                 </div>
               </div>
 
-              {isWrongCodeError && (
+              {(isWrongCodeError || isExpiredError) && (
                 <a
                   href={TELEGRAM_URL}
                   target="_blank"

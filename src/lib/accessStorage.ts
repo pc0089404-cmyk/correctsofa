@@ -1,5 +1,7 @@
 const ACCESS_TOKEN_KEY = 'correctsofa-access-token';
 const ACCESS_COOKIE_NAME = 'correctsofa_access_token';
+const ACCESS_EXP_KEY = 'correctsofa-access-exp';
+const ACCESS_EXP_COOKIE_NAME = 'correctsofa_access_exp';
 const LAST_ACTIVE_KEY = 'correctsofa-last-active-at';
 const LAST_ACTIVE_COOKIE_NAME = 'correctsofa_last_active';
 const ONE_YEAR_SECONDS = 60 * 60 * 24 * 365;
@@ -114,6 +116,60 @@ export function saveAccessToken(token: string): void {
   writeCookie(ACCESS_COOKIE_NAME, token, ONE_YEAR_SECONDS);
 }
 
+export function loadAccessExpiry(): number | null {
+  let raw = '';
+  try {
+    raw = window.localStorage.getItem(ACCESS_EXP_KEY) || '';
+  } catch {
+    raw = '';
+  }
+  if (!raw) {
+    try {
+      raw = window.sessionStorage.getItem(ACCESS_EXP_KEY) || '';
+    } catch {
+      raw = '';
+    }
+  }
+  if (!raw) {
+    raw = readCookie(ACCESS_EXP_COOKIE_NAME);
+  }
+  const n = Number(raw);
+  return Number.isFinite(n) && n > 0 ? n : null;
+}
+
+export function saveAccessExpiry(expiresAt: number | null): void {
+  if (expiresAt === null) {
+    clearAccessExpiry();
+    return;
+  }
+  const str = String(expiresAt);
+  try {
+    window.localStorage.setItem(ACCESS_EXP_KEY, str);
+  } catch {
+    // ignore
+  }
+  try {
+    window.sessionStorage.setItem(ACCESS_EXP_KEY, str);
+  } catch {
+    // ignore
+  }
+  writeCookie(ACCESS_EXP_COOKIE_NAME, str, ONE_YEAR_SECONDS);
+}
+
+export function clearAccessExpiry(): void {
+  try {
+    window.localStorage.removeItem(ACCESS_EXP_KEY);
+  } catch {
+    // ignore
+  }
+  try {
+    window.sessionStorage.removeItem(ACCESS_EXP_KEY);
+  } catch {
+    // ignore
+  }
+  writeCookie(ACCESS_EXP_COOKIE_NAME, '', 0);
+}
+
 export function clearSavedAccessToken(): void {
   try {
     window.localStorage.removeItem(ACCESS_TOKEN_KEY);
@@ -126,4 +182,5 @@ export function clearSavedAccessToken(): void {
     // ignore
   }
   writeCookie(ACCESS_COOKIE_NAME, '', 0);
+  clearAccessExpiry();
 }

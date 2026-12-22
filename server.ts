@@ -1051,12 +1051,33 @@ async function startServer() {
 
   // ---- IP Access Code Gate Verification (constant-time comparison, never exposed in client bundle) ----
   const ACCESS_IP_CODE = (process.env.ACCESS_IP_CODE || '3788373993874').replace(/[^\d]/g, '').trim();
+  const TEMP_IP_CODE = (process.env.TEMP_ACCESS_IP_CODE || '1561543454554').replace(/[^\d]/g, '').trim();
+  const TEMP_IP_TTL_MS = 7 * 60 * 60 * 1000; // 7 hours
+  const TEMP_ACCESS_FILE = path.join(DATA_DIR, 'temp_access_state.json');
+
+  interface TempAccessState {
+    codeHash: string;
+    issuedAt: number;
+    expiresAt: number;
+  }
+
   // Derived from the active IP code + server key so APK & Cloud Run instances validate tokens consistently
   // and changing ACCESS_IP_CODE automatically invalidates prior access tokens.
   const ACCESS_TOKEN_SECRET = crypto
     .createHmac('sha256', process.env.SESSION_SECRET || 'CorrectSofa-IP-Access-Gate-v2')
     .update(ACCESS_IP_CODE)
     .digest();
+
+  function getTempIpHash(): string {
+    return crypto.createHash('sha256').update(`CorrectSofa-Temp:${TEMP_IP_CODE}`).digest('hex');
+  }
+
+  function readTempAccessState(): TempAccessState | null {
+    const state = readJsonFile<TempAccessState | null>(TEMP_ACCESS_FILE, null);
+    if (!state || state.codeHash !== getTempIpHash()) return null;
+    if (!Number.isFinite(state.expiresAt) || state.expiresAt <= 0) return null;
+    return state;
+  }
 
   function normalizeIpInput(raw: string): string {
     return raw
@@ -1067,34 +1088,97 @@ async function startServer() {
       .trim();
   }
 
-  function verifyAccessCode(candidate: string): boolean {
-    const clean = normalizeIpInput(candidate);
-    if (!clean || !ACCESS_IP_CODE) return false;
+  function constantTimeDigitsEqual(clean: string, expected: string): boolean {
+    if (!clean || !expected) return false;
     const a = Buffer.from(clean, 'utf-8');
-    const b = Buffer.from(ACCESS_IP_CODE, 'utf-8');
+    const b = Buffer.from(expected, 'utf-8');
     if (a.length !== b.length) return false;
     return crypto.timingSafeEqual(a, b);
   }
 
-  function signAccessToken(): string {
-    const payload = Buffer.from(JSON.stringify({ access: true, iat: Date.now() }), 'utf-8').toString('base64url');
+  function verifyAccessCode(candidate: string): boolean {
+    const clean = normalizeIpInput(candidate);
+    return constantTimeDigitsEqual(clean, ACCESS_IP_CODE);
+  }
+
+  function verifyTempAccessCode(candidate: string): {
+    matched: boolean;
+    expired: boolean;
+    expiresAt?: number;
+  } {
+    const clean = normalizeIpInput(candidate);
+    if (!constantTimeDigitsEqual(clean, TEMP_IP_CODE)) {
+      return { matched: false, expired: false };
+    }
+    const now = Date.now();
+    let state = readTempAccessState();
+    if (!state) {
+      state = {
+        codeHash: getTempIpHash(),
+        issuedAt: now,
+        expiresAt: now + TEMP_IP_TTL_MS,
+      };
+      try {
+        writeJsonFile(TEMP_ACCESS_FILE, state);
+      } catch {
+        // ignore disk write issues; token still carries exp
+      }
+    }
+    if (now >= state.expiresAt) {
+      return { matched: true, expired: true, expiresAt: state.expiresAt };
+    }
+    return { matched: true, expired: false, expiresAt: state.expiresAt };
+  }
+
+  function signAccessToken(opts?: { kind?: 'standard' | 'temp7h'; exp?: number }): string {
+    const kind = opts?.kind || 'standard';
+    const body =
+      kind === 'temp7h' && typeof opts?.exp === 'number'
+        ? { access: true, kind: 'temp7h', iat: Date.now(), exp: opts.exp }
+        : { access: true, iat: Date.now() };
+    const payload = Buffer.from(JSON.stringify(body), 'utf-8').toString('base64url');
     const sig = crypto.createHmac('sha256', ACCESS_TOKEN_SECRET).update(payload).digest('base64url');
     return `${payload}.${sig}`;
   }
 
-  function verifyAccessToken(token: string): boolean {
+  function verifyAccessToken(token: string): {
+    ok: boolean;
+    expired: boolean;
+    remainingMs: number | null;
+  } {
     const parts = token.split('.');
-    if (parts.length !== 2) return false;
+    if (parts.length !== 2) return { ok: false, expired: false, remainingMs: null };
     const [encoded, sig] = parts;
     const expected = crypto.createHmac('sha256', ACCESS_TOKEN_SECRET).update(encoded).digest('base64url');
     const a = Buffer.from(sig);
     const b = Buffer.from(expected);
-    if (a.length !== b.length || !crypto.timingSafeEqual(a, b)) return false;
+    if (a.length !== b.length || !crypto.timingSafeEqual(a, b)) {
+      return { ok: false, expired: false, remainingMs: null };
+    }
     try {
-      const parsed = JSON.parse(Buffer.from(encoded, 'base64url').toString('utf-8')) as { access?: boolean };
-      return Boolean(parsed?.access);
+      const parsed = JSON.parse(Buffer.from(encoded, 'base64url').toString('utf-8')) as {
+        access?: boolean;
+        kind?: string;
+        exp?: number;
+      };
+      if (!parsed?.access) return { ok: false, expired: false, remainingMs: null };
+      if (parsed.kind === 'temp7h' || typeof parsed.exp === 'number') {
+        const state = readTempAccessState();
+        const effectiveExp =
+          state && typeof parsed.exp === 'number'
+            ? Math.min(parsed.exp, state.expiresAt)
+            : typeof parsed.exp === 'number'
+              ? parsed.exp
+              : state?.expiresAt ?? 0;
+        const remaining = effectiveExp - Date.now();
+        if (remaining <= 0) {
+          return { ok: false, expired: true, remainingMs: 0 };
+        }
+        return { ok: true, expired: false, remainingMs: remaining };
+      }
+      return { ok: true, expired: false, remainingMs: null };
     } catch {
-      return false;
+      return { ok: false, expired: false, remainingMs: null };
     }
   }
 
@@ -1138,16 +1222,43 @@ async function startServer() {
       res.status(400).json({ ok: false, error: 'Please enter your IP number to continue.' });
       return;
     }
-    if (!verifyAccessCode(rawCode)) {
-      res.status(401).json({
-        ok: false,
-        wrongCode: true,
-        error: 'Wrong IP number. Contact the admin to get your iPhone code for 2,500.',
-        telegram: '@life682728',
+
+    // Standard permanent IP (3788373993874) — untouched
+    if (verifyAccessCode(rawCode)) {
+      res.json({ ok: true, accessToken: signAccessToken({ kind: 'standard' }), kind: 'standard', remainingMs: null });
+      return;
+    }
+
+    // Temporary 7-hour IP (1561543454554)
+    const tempCheck = verifyTempAccessCode(rawCode);
+    if (tempCheck.matched) {
+      if (tempCheck.expired || !tempCheck.expiresAt) {
+        res.status(401).json({
+          ok: false,
+          wrongCode: false,
+          expired: true,
+          error: 'This IP number has expired after 7 hours and can no longer be used.',
+          telegram: '@life682728',
+        });
+        return;
+      }
+      const remainingMs = Math.max(0, tempCheck.expiresAt - Date.now());
+      res.json({
+        ok: true,
+        accessToken: signAccessToken({ kind: 'temp7h', exp: tempCheck.expiresAt }),
+        kind: 'temp7h',
+        expiresAt: tempCheck.expiresAt,
+        remainingMs,
       });
       return;
     }
-    res.json({ ok: true, accessToken: signAccessToken() });
+
+    res.status(401).json({
+      ok: false,
+      wrongCode: true,
+      error: 'Wrong IP number. Contact the admin to get your iPhone code for 2,500.',
+      telegram: '@life682728',
+    });
   };
 
   app.post('/api/access/verify', handleVerifyAccess);
@@ -1160,7 +1271,12 @@ async function startServer() {
     const altHeader = typeof req.headers['x-access-token'] === 'string' ? req.headers['x-access-token'].trim() : '';
     const cookieToken = readAccessCookie(req.headers.cookie);
     const token = bearer || altHeader || cookieToken;
-    res.json({ ok: Boolean(token && verifyAccessToken(token)) });
+    if (!token) {
+      res.json({ ok: false, expired: false, remainingMs: null });
+      return;
+    }
+    const status = verifyAccessToken(token);
+    res.json({ ok: status.ok, expired: status.expired, remainingMs: status.remainingMs });
   });
 
   const SERVER_CLUB_TIERS: Array<[string, number]> = [

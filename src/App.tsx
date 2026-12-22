@@ -63,11 +63,13 @@ import { ProfileSettingsView } from './components/ProfileSettingsView';
 import {
   clearSavedAccessToken,
   hasExceededInactivityWindow,
+  loadAccessExpiry,
   loadSavedAccessToken,
+  saveAccessExpiry,
   saveAccessToken,
   touchLastActive,
 } from './lib/accessStorage';
-import { isLocalFallbackToken, verifyLocalFallbackToken } from './lib/accessFallback';
+import { checkLocalFallbackToken, isLocalFallbackToken } from './lib/accessFallback';
 import {
   appControlledLogin,
   appControlledSignup,
@@ -157,10 +159,14 @@ function getRelativeLabel(d: Date): string {
 }
 
 export default function App() {
-  // Server-verified IP access gate (3-day inactivity expiry: returning within 24h stays unlocked)
+  // Server-verified IP access gate (3-day inactivity expiry for standard IP; 7-hour fixed expiry for temp IP)
   const [accessStatus, setAccessStatus] = useState<'checking' | 'locked' | 'granted'>('checking');
+  const [accessExpiresAt, setAccessExpiresAt] = useState<number | null>(() => loadAccessExpiry());
+  const [expiredLogoutNotice, setExpiredLogoutNotice] = useState<string | null>(null);
   const [postIpAuthRequired, setPostIpAuthRequired] = useState(false);
   const [welcomeUsername, setWelcomeUsername] = useState<string | null>(null);
+  const activeBearerRef = useRef<string | null>(null);
+  const forceExpireLogoutRef = useRef<(notice?: string) => void>(() => {});
 
   useEffect(() => {
     document.documentElement.classList.add('dark');
@@ -169,24 +175,42 @@ export default function App() {
   useEffect(() => {
     let cancelled = false;
     const savedToken = loadSavedAccessToken();
+    const savedExp = loadAccessExpiry();
+
     if (!savedToken) {
       setAccessStatus('locked');
       return;
     }
 
-    // Re-prompt IP only if user has been away from the app for > 3 full days
+    // Enforce 7-hour hard expiration if this session used the temporary IP
+    if (savedExp !== null && Date.now() >= savedExp) {
+      forceExpireLogoutRef.current('Your 7-hour IP access has expired and you have been logged out.');
+      return;
+    }
+
+    // Re-prompt IP only if user has been away from the app for > 3 full days (standard IP)
     if (hasExceededInactivityWindow()) {
       clearSavedAccessToken();
+      setAccessExpiresAt(null);
       setAccessStatus('locked');
       return;
     }
 
     if (isLocalFallbackToken(savedToken)) {
-      if (verifyLocalFallbackToken(savedToken)) {
+      const fb = checkLocalFallbackToken(savedToken);
+      if (fb.ok) {
+        if (fb.remainingMs !== null) {
+          const deadline = Date.now() + fb.remainingMs;
+          saveAccessExpiry(deadline);
+          setAccessExpiresAt(deadline);
+        }
         touchLastActive();
         setAccessStatus('granted');
+      } else if (fb.expired) {
+        forceExpireLogoutRef.current('Your 7-hour IP access has expired and you have been logged out.');
       } else {
         clearSavedAccessToken();
+        setAccessExpiresAt(null);
         setAccessStatus('locked');
       }
       return;
@@ -204,7 +228,7 @@ export default function App() {
         });
         if (!res.ok) throw new Error('status_' + res.status);
         const rawText = await res.text();
-        let data: { ok?: boolean } | null = null;
+        let data: { ok?: boolean; expired?: boolean; remainingMs?: number | null } | null = null;
         try {
           const parsed = JSON.parse(rawText);
           if (parsed && typeof parsed === 'object' && 'ok' in parsed) {
@@ -215,7 +239,7 @@ export default function App() {
         }
         if (cancelled) return;
         if (!data) {
-          if (savedToken.includes('.')) {
+          if (savedToken.includes('.') && (savedExp === null || Date.now() < savedExp)) {
             touchLastActive();
             setAccessStatus('granted');
           } else {
@@ -224,10 +248,21 @@ export default function App() {
           return;
         }
         if (data.ok) {
+          if (typeof data.remainingMs === 'number') {
+            const deadline = Date.now() + data.remainingMs;
+            saveAccessExpiry(deadline);
+            setAccessExpiresAt(deadline);
+          } else {
+            saveAccessExpiry(null);
+            setAccessExpiresAt(null);
+          }
           touchLastActive();
           setAccessStatus('granted');
+        } else if (data.expired) {
+          forceExpireLogoutRef.current('Your 7-hour IP access has expired and you have been logged out.');
         } else {
           clearSavedAccessToken();
+          setAccessExpiresAt(null);
           setAccessStatus('locked');
         }
       } catch {
@@ -238,7 +273,7 @@ export default function App() {
           }, 500);
           return;
         }
-        if (savedToken.includes('.')) {
+        if (savedToken.includes('.') && (savedExp === null || Date.now() < savedExp)) {
           touchLastActive();
           setAccessStatus('granted');
         } else {
@@ -271,8 +306,73 @@ export default function App() {
     };
   }, [accessStatus]);
 
-  const handleIpVerified = useCallback((token: string) => {
+  // Automatic logout when the temporary 7-hour IP expires (never triggers for permanent IP)
+  useEffect(() => {
+    if (accessStatus !== 'granted' || accessExpiresAt === null) return;
+
+    const triggerLogoutIfExpired = () => {
+      if (Date.now() >= accessExpiresAt) {
+        forceExpireLogoutRef.current('Your 7-hour IP access has expired and you have been logged out.');
+        return true;
+      }
+      return false;
+    };
+
+    if (triggerLogoutIfExpired()) return;
+
+    const remaining = Math.max(0, accessExpiresAt - Date.now());
+    const exactTimer = window.setTimeout(triggerLogoutIfExpired, Math.min(remaining + 250, 2_147_483_647));
+    const tickTimer = window.setInterval(triggerLogoutIfExpired, 10_000);
+
+    const serverSyncTimer = window.setInterval(async () => {
+      const tok = loadSavedAccessToken();
+      if (!tok || isLocalFallbackToken(tok)) return;
+      try {
+        const res = await fetch('/api/access/check', {
+          cache: 'no-store',
+          credentials: 'include',
+          headers: { Authorization: `Bearer ${tok}`, 'X-Access-Token': tok },
+        });
+        if (!res.ok) return;
+        const data = (await res.json()) as { ok?: boolean; expired?: boolean; remainingMs?: number | null };
+        if (data?.expired || data?.ok === false) {
+          forceExpireLogoutRef.current('Your 7-hour IP access has expired and you have been logged out.');
+        } else if (typeof data?.remainingMs === 'number') {
+          const nextDeadline = Date.now() + data.remainingMs;
+          saveAccessExpiry(nextDeadline);
+          setAccessExpiresAt(nextDeadline);
+        }
+      } catch {
+        // offline; local exactTimer & tickTimer still enforce deadline
+      }
+    }, 60_000);
+
+    const onReturn = () => {
+      if (document.visibilityState === 'visible') triggerLogoutIfExpired();
+    };
+    window.addEventListener('focus', onReturn);
+    document.addEventListener('visibilitychange', onReturn);
+
+    return () => {
+      window.clearTimeout(exactTimer);
+      window.clearInterval(tickTimer);
+      window.clearInterval(serverSyncTimer);
+      window.removeEventListener('focus', onReturn);
+      document.removeEventListener('visibilitychange', onReturn);
+    };
+  }, [accessStatus, accessExpiresAt]);
+
+  const handleIpVerified = useCallback((token: string, remainingMs?: number | null) => {
     saveAccessToken(token);
+    if (typeof remainingMs === 'number' && remainingMs >= 0) {
+      const deadline = Date.now() + remainingMs;
+      saveAccessExpiry(deadline);
+      setAccessExpiresAt(deadline);
+    } else {
+      saveAccessExpiry(null);
+      setAccessExpiresAt(null);
+    }
+    setExpiredLogoutNotice(null);
     touchLastActive();
     setAccessStatus('granted');
     const existingSession = loadSavedAuthSession();
@@ -752,6 +852,36 @@ export default function App() {
     showToast('Signed out');
   };
 
+  useEffect(() => {
+    activeBearerRef.current = bearerToken;
+  }, [bearerToken]);
+
+  useEffect(() => {
+    forceExpireLogoutRef.current = (notice?: string) => {
+      const tok = activeBearerRef.current;
+      if (tok && !tok.startsWith('local-auth:')) {
+        fetch('/api/auth/logout', {
+          method: 'POST',
+          headers: { Authorization: `Bearer ${tok}` },
+        }).catch(() => {});
+      }
+      clearSavedAuthSession();
+      clearSavedAccessToken();
+      setUser(null);
+      setBearerToken(null);
+      setSlips([]);
+      setFavorites(loadLocalFavorites());
+      setWelcomeUsername(null);
+      setPostIpAuthRequired(false);
+      setMobileDrawerOpen(false);
+      setAccessExpiresAt(null);
+      setExpiredLogoutNotice(
+        notice || 'Your 7-hour IP access has expired and you have been logged out.'
+      );
+      setAccessStatus('locked');
+    };
+  }, []);
+
   const handleToggleFavorite = async (matchId: string) => {
     const isFav = favorites.includes(matchId);
     const nextFavs = isFav ? favorites.filter((id) => id !== matchId) : [...favorites, matchId];
@@ -864,7 +994,12 @@ export default function App() {
   }
 
   if (accessStatus === 'locked') {
-    return <IpGateView onVerified={handleIpVerified} />;
+    return (
+      <IpGateView
+        initialExpiredNotice={expiredLogoutNotice}
+        onVerified={handleIpVerified}
+      />
+    );
   }
 
   if (welcomeUsername) {
