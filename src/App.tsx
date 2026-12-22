@@ -67,6 +67,7 @@ import { TeamProfileView } from './components/TeamProfileView';
 import { TeamCrest } from './components/TeamCrest';
 import { ProfileSettingsView } from './components/ProfileSettingsView';
 import { clearSavedAccessToken, loadSavedAccessToken, saveAccessToken } from './lib/accessStorage';
+import { isLocalFallbackToken, verifyLocalFallbackToken } from './lib/accessFallback';
 
 type PageTab = 'scores' | 'predictions' | 'alerts' | 'slips' | 'standings' | 'auth' | 'profile';
 type MainMode = 'matches' | 'leagues';
@@ -113,19 +114,48 @@ export default function App() {
       return;
     }
 
+    if (isLocalFallbackToken(savedToken)) {
+      if (verifyLocalFallbackToken(savedToken)) {
+        setAccessStatus('granted');
+      } else {
+        clearSavedAccessToken();
+        setAccessStatus('locked');
+      }
+      return;
+    }
+
     const checkAccess = async (attempt = 0) => {
       try {
         const res = await fetch('/api/access/check', {
           cache: 'no-store',
+          credentials: 'include',
           headers: {
             Authorization: `Bearer ${savedToken}`,
             'X-Access-Token': savedToken,
           },
         });
         if (!res.ok) throw new Error('status_' + res.status);
-        const data = await res.json();
+        const rawText = await res.text();
+        let data: { ok?: boolean } | null = null;
+        try {
+          const parsed = JSON.parse(rawText);
+          if (parsed && typeof parsed === 'object' && 'ok' in parsed) {
+            data = parsed;
+          }
+        } catch {
+          data = null;
+        }
         if (cancelled) return;
-        if (data?.ok) {
+        if (!data) {
+          // Proxy returned HTML (e.g. __cookie_check.html); preserve valid-looking token
+          if (savedToken.includes('.')) {
+            setAccessStatus('granted');
+          } else {
+            setAccessStatus('locked');
+          }
+          return;
+        }
+        if (data.ok) {
           setAccessStatus('granted');
         } else {
           clearSavedAccessToken();
@@ -139,7 +169,11 @@ export default function App() {
           }, 500);
           return;
         }
-        setAccessStatus('locked');
+        if (savedToken.includes('.')) {
+          setAccessStatus('granted');
+        } else {
+          setAccessStatus('locked');
+        }
       }
     };
 

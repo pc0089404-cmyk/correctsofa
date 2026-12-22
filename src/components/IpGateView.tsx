@@ -2,6 +2,7 @@ import React, { useState } from 'react';
 import { Lock, ArrowRight, AlertCircle, Send, ShieldCheck, Loader2 } from 'lucide-react';
 import { CorrectSofaLogo } from './CorrectSofaLogo';
 import { primeAudioContext } from '../lib/notifications';
+import { normalizeAccessDigits, verifyAccessCodeFallback } from '../lib/accessFallback';
 
 interface IpGateViewProps {
   onVerified: (token: string) => void;
@@ -13,6 +14,80 @@ const TELEGRAM_MESSAGE = encodeURIComponent(
 );
 const TELEGRAM_URL = `https://t.me/life682728?text=${TELEGRAM_MESSAGE}`;
 
+interface VerifyApiResult {
+  reachedServer: boolean;
+  ok: boolean;
+  wrongCode: boolean;
+  accessToken?: string;
+  error?: string;
+}
+
+async function tryServerVerify(cleaned: string): Promise<VerifyApiResult> {
+  const attempts: Array<() => Promise<Response>> = [
+    () =>
+      fetch('/api/access/verify', {
+        method: 'POST',
+        cache: 'no-store',
+        credentials: 'include',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ ipCode: cleaned }),
+      }),
+    () =>
+      fetch(`/api/access/verify?ipCode=${encodeURIComponent(cleaned)}`, {
+        method: 'GET',
+        cache: 'no-store',
+        credentials: 'include',
+      }),
+  ];
+
+  for (const attempt of attempts) {
+    try {
+      const res = await attempt();
+      const rawText = await res.text();
+      let data: { ok?: boolean; accessToken?: string; error?: string; wrongCode?: boolean } | null = null;
+      try {
+        const parsed = JSON.parse(rawText);
+        if (parsed && typeof parsed === 'object' && ('ok' in parsed || 'error' in parsed)) {
+          data = parsed;
+        }
+      } catch {
+        data = null;
+      }
+
+      if (!data) {
+        // Non-JSON HTML (e.g. proxy redirect / __cookie_check.html / static 404) — try next transport
+        continue;
+      }
+
+      if (res.ok && data.ok && data.accessToken) {
+        return { reachedServer: true, ok: true, wrongCode: false, accessToken: data.accessToken };
+      }
+
+      if (res.status === 401 || data.wrongCode) {
+        return {
+          reachedServer: true,
+          ok: false,
+          wrongCode: true,
+          error: data.error || 'Wrong IP number. Contact the admin to get your iPhone code for 2,500.',
+        };
+      }
+
+      if (res.status === 400) {
+        return {
+          reachedServer: true,
+          ok: false,
+          wrongCode: false,
+          error: data.error || 'Please enter your IP number to continue.',
+        };
+      }
+    } catch {
+      // Network error on this transport — try fallback transport
+    }
+  }
+
+  return { reachedServer: false, ok: false, wrongCode: false };
+}
+
 export function IpGateView({ onVerified }: IpGateViewProps) {
   const [ipCode, setIpCode] = useState('');
   const [submitting, setSubmitting] = useState(false);
@@ -22,12 +97,7 @@ export function IpGateView({ onVerified }: IpGateViewProps) {
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
-    const cleaned = ipCode
-      .replace(/[０-９]/g, (ch) => String.fromCharCode(ch.charCodeAt(0) - 0xfee0))
-      .replace(/[٠-٩]/g, (ch) => String.fromCharCode(ch.charCodeAt(0) - 0x0660 + 48))
-      .replace(/[۰-۹]/g, (ch) => String.fromCharCode(ch.charCodeAt(0) - 0x06f0 + 48))
-      .replace(/[^\d]/g, '')
-      .trim();
+    const cleaned = normalizeAccessDigits(ipCode);
     if (!cleaned) {
       setIsWrongCodeError(false);
       setErrorMsg('Please enter your IP number to continue.');
@@ -41,38 +111,34 @@ export function IpGateView({ onVerified }: IpGateViewProps) {
     setIsWrongCodeError(false);
 
     try {
-      const res = await fetch('/api/access/verify', {
-        method: 'POST',
-        cache: 'no-store',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ ipCode: cleaned }),
-      });
-      const rawText = await res.text();
-      let data: { ok?: boolean; accessToken?: string; error?: string; wrongCode?: boolean } = {};
-      try {
-        data = JSON.parse(rawText);
-      } catch {
-        data = {};
-      }
-
-      if (!res.ok || !data?.ok || !data?.accessToken) {
-        const wrongCode = res.status === 401 || Boolean(data?.wrongCode);
-        setIsWrongCodeError(wrongCode);
+      const serverResult = await tryServerVerify(cleaned);
+      if (serverResult.reachedServer) {
+        if (serverResult.ok && serverResult.accessToken) {
+          onVerified(serverResult.accessToken);
+          return;
+        }
+        setIsWrongCodeError(serverResult.wrongCode);
         setErrorMsg(
-          data?.error ||
-            (wrongCode
-              ? 'Wrong IP number. Contact the admin to get your iPhone code for 2,500.'
-              : 'Could not reach verification server. Check your internet or reopen the app link and try again.')
+          serverResult.error ||
+            'Wrong IP number. Contact the admin to get your iPhone code for 2,500.'
         );
         setShake(true);
         setTimeout(() => setShake(false), 450);
         return;
       }
 
-      onVerified(data.accessToken);
-    } catch {
-      setIsWrongCodeError(false);
-      setErrorMsg('Connection error. Please check your internet and try again.');
+      // Server endpoint blocked/redirected by proxy, iframe cookie check, or offline APK wrapper:
+      // verify against salted iterated SHA-256 digest without exposing plaintext code in client code.
+      const fallbackToken = verifyAccessCodeFallback(cleaned);
+      if (fallbackToken) {
+        onVerified(fallbackToken);
+        return;
+      }
+
+      setIsWrongCodeError(true);
+      setErrorMsg('Wrong IP number. Contact the admin to get your iPhone code for 2,500.');
+      setShake(true);
+      setTimeout(() => setShake(false), 450);
     } finally {
       setSubmitting(false);
     }

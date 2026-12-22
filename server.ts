@@ -1067,7 +1067,7 @@ async function startServer() {
     return '';
   }
 
-  app.post('/api/access/verify', (req: Request, res: Response) => {
+  const handleVerifyAccess = (req: Request, res: Response) => {
     res.setHeader('Cache-Control', 'no-store, no-cache, must-revalidate');
     let bodyObj: Record<string, unknown> = {};
     if (typeof req.body === 'string') {
@@ -1084,7 +1084,8 @@ async function startServer() {
       bodyObj.code ??
       bodyObj.ip ??
       req.query.ipCode ??
-      req.query.code;
+      req.query.code ??
+      req.query.ip;
     const rawCode = typeof raw === 'string' || typeof raw === 'number' ? normalizeIpInput(String(raw)) : '';
     if (!rawCode) {
       res.status(400).json({ ok: false, error: 'Please enter your IP number to continue.' });
@@ -1100,7 +1101,10 @@ async function startServer() {
       return;
     }
     res.json({ ok: true, accessToken: signAccessToken() });
-  });
+  };
+
+  app.post('/api/access/verify', handleVerifyAccess);
+  app.get('/api/access/verify', handleVerifyAccess);
 
   app.get('/api/access/check', (req: Request, res: Response) => {
     res.setHeader('Cache-Control', 'no-store, no-cache, must-revalidate');
