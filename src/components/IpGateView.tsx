@@ -18,12 +18,20 @@ export function IpGateView({ onVerified }: IpGateViewProps) {
   const [ipCode, setIpCode] = useState('');
   const [submitting, setSubmitting] = useState(false);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
+  const [errorType, setErrorType] = useState<'wrong_ip' | 'server' | 'validation'>('wrong_ip');
   const [shake, setShake] = useState(false);
+
+  const normalizeDigits = (val: string) =>
+    val
+      .replace(/[０-９]/g, (ch) => String.fromCharCode(ch.charCodeAt(0) - 0xfee0))
+      .replace(/[\s\u200B-\u200D\uFEFF-]+/g, '')
+      .trim();
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
-    const cleaned = ipCode.replace(/[\s\u200B-\u200D\uFEFF-]+/g, '').trim();
+    const cleaned = normalizeDigits(ipCode);
     if (!cleaned) {
+      setErrorType('validation');
       setErrorMsg('Please enter your IP number to continue.');
       return;
     }
@@ -39,21 +47,34 @@ export function IpGateView({ onVerified }: IpGateViewProps) {
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ ipCode: cleaned }),
       });
-      const data = await res.json().catch(() => ({}));
 
-      if (!res.ok || !data?.ok || !data?.accessToken) {
+      const contentType = res.headers.get('content-type') || '';
+      const isJson = contentType.includes('application/json');
+      const data = isJson ? await res.json().catch(() => null) : null;
+
+      if (res.ok && data?.ok && data?.accessToken) {
+        onVerified(data.accessToken);
+        return;
+      }
+
+      if (isJson && (res.status === 401 || res.status === 400 || data?.ok === false)) {
+        setErrorType('wrong_ip');
         setErrorMsg(
           data?.error ||
             'Wrong IP number. Contact the admin to get your iPhone code for 2,500.'
         );
-        setShake(true);
-        setTimeout(() => setShake(false), 450);
-        return;
+      } else {
+        setErrorType('server');
+        setErrorMsg(
+          'Could not reach the CorrectSofa verification server from this APK. Make sure the app is published and create the APK from the published URL.'
+        );
       }
 
-      onVerified(data.accessToken);
+      setShake(true);
+      setTimeout(() => setShake(false), 450);
     } catch {
-      setErrorMsg('Connection error. Please check your internet and try again.');
+      setErrorType('server');
+      setErrorMsg('Connection error. Please check your internet connection and try again.');
     } finally {
       setSubmitting(false);
     }
@@ -144,29 +165,40 @@ export function IpGateView({ onVerified }: IpGateViewProps) {
             </button>
           </form>
 
-          {/* Wrong IP Alert + Telegram Admin Contact */}
+          {/* Error Alert + Telegram Admin Contact */}
           {errorMsg && (
             <div className="mt-4 rounded-2xl bg-[#F04438]/12 border border-[#F04438]/35 p-3.5 space-y-3">
               <div className="flex items-start gap-2.5">
                 <AlertCircle className="w-4 h-4 text-[#F97066] shrink-0 mt-0.5" />
-                <div className="text-[12.5px] leading-snug text-[#FEE4E2] font-medium">
-                  <p className="font-bold text-[#F97066] mb-0.5">Wrong IP Number</p>
-                  <p>
-                    Contact the admin to get your iPhone code for{' '}
-                    <span className="font-bold text-white">2,500</span>.
-                  </p>
-                </div>
+                {errorType === 'wrong_ip' ? (
+                  <div className="text-[12.5px] leading-snug text-[#FEE4E2] font-medium">
+                    <p className="font-bold text-[#F97066] mb-0.5">Wrong IP Number</p>
+                    <p>
+                      Contact the admin to get your iPhone code for{' '}
+                      <span className="font-bold text-white">2,500</span>.
+                    </p>
+                  </div>
+                ) : (
+                  <div className="text-[12.5px] leading-snug text-[#FEE4E2] font-medium">
+                    <p className="font-bold text-[#F97066] mb-0.5">
+                      {errorType === 'validation' ? 'IP Number Required' : 'APK Server Connection Issue'}
+                    </p>
+                    <p>{errorMsg}</p>
+                  </div>
+                )}
               </div>
 
-              <a
-                href={TELEGRAM_URL}
-                target="_blank"
-                rel="noopener noreferrer"
-                className="w-full h-10 rounded-full bg-[#229ED9] hover:bg-[#1E8FC4] text-white font-bold text-[13px] flex items-center justify-center gap-2 transition-colors active:scale-[0.98]"
-              >
-                <Send className="w-3.5 h-3.5" />
-                <span>Message Admin ({TELEGRAM_HANDLE})</span>
-              </a>
+              {errorType === 'wrong_ip' && (
+                <a
+                  href={TELEGRAM_URL}
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  className="w-full h-10 rounded-full bg-[#229ED9] hover:bg-[#1E8FC4] text-white font-bold text-[13px] flex items-center justify-center gap-2 transition-colors active:scale-[0.98]"
+                >
+                  <Send className="w-3.5 h-3.5" />
+                  <span>Message Admin ({TELEGRAM_HANDLE})</span>
+                </a>
+              )}
             </div>
           )}
 

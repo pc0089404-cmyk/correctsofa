@@ -785,7 +785,10 @@ async function startServer() {
     .digest();
 
   function normalizeIpInput(raw: string): string {
-    return raw.replace(/[\s\u200B-\u200D\uFEFF-]+/g, '').trim();
+    return raw
+      .replace(/[０-９]/g, (ch) => String.fromCharCode(ch.charCodeAt(0) - 0xfee0))
+      .replace(/[\s\u200B-\u200D\uFEFF-]+/g, '')
+      .trim();
   }
 
   function verifyAccessCode(candidate: string): boolean {

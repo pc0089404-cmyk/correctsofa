@@ -2,6 +2,11 @@ const FALLBACK_REMOTE_API_BASE = 'https://ais-pre-nq2mlfc3ervgcuragwmu6g-3959721
 
 const CONFIGURED_API_BASE = (import.meta.env.VITE_API_BASE_URL || '').trim().replace(/\/+$/, '');
 
+function isHostedRunAppOrigin(): boolean {
+  if (typeof window === 'undefined') return false;
+  return window.location.hostname.endsWith('.run.app');
+}
+
 function isStandaloneApkOrigin(): boolean {
   if (typeof window === 'undefined') return false;
   const { protocol, hostname, port } = window.location;
@@ -35,15 +40,16 @@ export async function apiFetch(path: string, init?: RequestInit): Promise<Respon
 
   try {
     const localRes = await fetch(normalizedPath, init);
-    const contentType = localRes.headers.get('content-type') || '';
-    const looksLikeStaticFallback = localRes.status === 404 || contentType.includes('text/html');
-    if (looksLikeStaticFallback) {
-      return fetch(`${remoteBase}${normalizedPath}`, init);
+    if (!isHostedRunAppOrigin()) {
+      const contentType = localRes.headers.get('content-type') || '';
+      const looksLikeStaticFallback = localRes.status === 404 || contentType.includes('text/html');
+      if (looksLikeStaticFallback) {
+        return fetch(`${remoteBase}${normalizedPath}`, init);
+      }
     }
     return localRes;
   } catch (err) {
-    // Fallback to hosted API server if running in a local WebView server without Express
-    if (typeof window !== 'undefined' && window.location.hostname === 'localhost') {
+    if (!isHostedRunAppOrigin() && typeof window !== 'undefined' && window.location.hostname === 'localhost') {
       return fetch(`${remoteBase}${normalizedPath}`, init);
     }
     throw err;
