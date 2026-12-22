@@ -203,7 +203,7 @@ export async function fetchMatchesWithFallback(dateCompact: string): Promise<{ m
     const rawEvents = Array.isArray(json.events) ? json.events : [];
     const normalized = rawEvents.map((ev) => normalizeEspnEventClient(ev));
 
-    // Reconcile overdue 'pre' fixtures directly via ESPN summary endpoint
+    // Reconcile overdue 'pre' fixtures directly via ESPN summary endpoint (capped & fast)
     const nowMs = Date.now();
     const overdue = normalized
       .filter((m) => {
@@ -211,15 +211,15 @@ export async function fetchMatchesWithFallback(dateCompact: string): Promise<{ m
         const kick = new Date(m.date).getTime();
         return Number.isFinite(kick) && kick < nowMs - 4 * 60_000;
       })
-      .slice(0, 8);
+      .slice(0, 5);
 
     if (overdue.length > 0) {
-      await Promise.all(
+      const reconcileTask = Promise.all(
         overdue.map(async (m) => {
           try {
             const sr = await fetch(
               `https://site.api.espn.com/apis/site/v2/sports/soccer/all/summary?event=${encodeURIComponent(m.id)}`,
-              { cache: 'no-store' }
+              { cache: 'no-store', signal: AbortSignal.timeout(900) }
             );
             if (!sr.ok) return;
             const sj = (await sr.json()) as { header?: { competitions?: Array<Record<string, any>> } };
@@ -242,6 +242,7 @@ export async function fetchMatchesWithFallback(dateCompact: string): Promise<{ m
           }
         })
       );
+      await Promise.race([reconcileTask, new Promise((r) => setTimeout(r, 950))]);
     }
 
     return { matches: sortMatchesList(normalized) };

@@ -29,6 +29,8 @@ interface ProfileSettingsViewProps {
   soundEnabled: boolean;
   soundPreset: SoundPresetId;
   categories: AlertCategoryPrefs;
+  inAppPopupEnabled: boolean;
+  phonePushEnabled: boolean;
   browserPermission: NotificationPermission | 'unsupported';
   onBack: () => void;
   onOpenAuth: () => void;
@@ -37,6 +39,8 @@ interface ProfileSettingsViewProps {
   onToggleSound: () => void;
   onSelectPreset: (preset: SoundPresetId) => void;
   onToggleCategory: (cat: keyof AlertCategoryPrefs) => void;
+  onToggleInAppPopup: () => void;
+  onTogglePhonePush: () => void;
   onRequestPermission: () => void;
   onTestAlert: (type: MatchAlertType) => void;
 }
@@ -48,6 +52,8 @@ export function ProfileSettingsView({
   soundEnabled,
   soundPreset,
   categories,
+  inAppPopupEnabled,
+  phonePushEnabled,
   browserPermission,
   onBack,
   onOpenAuth,
@@ -56,6 +62,8 @@ export function ProfileSettingsView({
   onToggleSound,
   onSelectPreset,
   onToggleCategory,
+  onToggleInAppPopup,
+  onTogglePhonePush,
   onRequestPermission,
   onTestAlert,
 }: ProfileSettingsViewProps) {
@@ -151,7 +159,7 @@ export function ProfileSettingsView({
               <div className="min-w-0">
                 <div className="text-[17px] font-bold text-white">Guest Profile</div>
                 <div className="text-[13px] text-[#8E94A0] mt-0.5">
-                  Sign up with SportyBet or Google to sync your saved slips
+                  Sign up with your SportyBet number to sync your saved slips
                 </div>
               </div>
             </div>
@@ -207,26 +215,66 @@ export function ProfileSettingsView({
           })}
         </div>
 
-        {/* Device permission row */}
-        <div className="pt-4 border-t border-white/[0.06] flex items-center justify-between gap-3">
-          <span className="text-[13.5px] text-[#B8BDC7]">
-            {browserPermission === 'granted'
-              ? 'Device pop-up notifications active'
-              : browserPermission === 'denied'
-                ? 'Pop-up alerts blocked in browser settings'
-                : browserPermission === 'unsupported'
-                  ? 'In-app sound & banner alerts ready'
-                  : 'Turn on phone or desktop pop-up notifications'}
-          </span>
-          {browserPermission === 'default' && (
+        {/* Device & In-App delivery controls */}
+        <div className="pt-4 border-t border-white/[0.06] space-y-3">
+          <div className="flex items-center justify-between gap-4">
+            <div className="min-w-0">
+              <div className="text-[14.5px] font-bold text-white">Phone Notifications</div>
+              <div className="text-[12.5px] text-[#8E94A0] mt-0.5">
+                {browserPermission === 'denied'
+                  ? 'Blocked in phone/browser settings'
+                  : 'Send live goal & kickoff alerts to your phone notification bar'}
+              </div>
+            </div>
+            <div className="flex items-center gap-2 shrink-0">
+              {browserPermission === 'default' && (
+                <button
+                  type="button"
+                  onClick={onRequestPermission}
+                  className="h-9 px-3.5 rounded-full bg-white text-black text-[12px] font-bold hover:bg-[#EAECEF] cursor-pointer"
+                >
+                  Allow
+                </button>
+              )}
+              <button
+                type="button"
+                aria-pressed={phonePushEnabled}
+                onClick={onTogglePhonePush}
+                className={`w-13 h-8 rounded-full p-1 transition-colors cursor-pointer ${
+                  phonePushEnabled ? 'bg-[#5C7CFA]' : 'bg-[#2C2F36]'
+                }`}
+              >
+                <span
+                  className={`block w-6 h-6 rounded-full bg-white transition-transform ${
+                    phonePushEnabled ? 'translate-x-5' : 'translate-x-0'
+                  }`}
+                />
+              </button>
+            </div>
+          </div>
+
+          <div className="flex items-center justify-between gap-4 pt-2 border-t border-white/[0.05]">
+            <div className="min-w-0">
+              <div className="text-[14.5px] font-bold text-white">In-App Message Popups</div>
+              <div className="text-[12.5px] text-[#8E94A0] mt-0.5">
+                Off by default so banners do not pop up inside the app screen
+              </div>
+            </div>
             <button
               type="button"
-              onClick={onRequestPermission}
-              className="h-10 px-4 rounded-full bg-white text-black text-[13px] font-bold hover:bg-[#EAECEF] shrink-0 cursor-pointer"
+              aria-pressed={inAppPopupEnabled}
+              onClick={onToggleInAppPopup}
+              className={`w-13 h-8 rounded-full p-1 transition-colors shrink-0 cursor-pointer ${
+                inAppPopupEnabled ? 'bg-[#5C7CFA]' : 'bg-[#2C2F36]'
+              }`}
             >
-              Enable
+              <span
+                className={`block w-6 h-6 rounded-full bg-white transition-transform ${
+                  inAppPopupEnabled ? 'translate-x-5' : 'translate-x-0'
+                }`}
+              />
             </button>
-          )}
+          </div>
         </div>
       </div>
 

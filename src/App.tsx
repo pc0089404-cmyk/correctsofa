@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { startTransition, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   Activity,
   ArrowLeft,
@@ -24,6 +24,8 @@ import {
   detectMatchAlerts,
   fireBrowserNotification,
   loadCategoryPrefs,
+  loadInAppPopupEnabled,
+  loadPhonePushEnabled,
   loadSoundEnabled,
   loadSoundPreset,
   loadSubscribedMatchIds,
@@ -33,6 +35,8 @@ import {
   primeAudioContext,
   requestBrowserNotificationPermission,
   saveCategoryPrefs,
+  saveInAppPopupEnabled,
+  savePhonePushEnabled,
   saveSoundEnabled,
   saveSoundPreset,
   saveSubscribedMatchIds,
@@ -96,6 +100,48 @@ function addDays(base: Date, offset: number): Date {
   const next = new Date(base);
   next.setDate(base.getDate() + offset);
   return next;
+}
+
+const TODAY_CACHE_STORAGE_KEY = 'correctsofa-today-cache-v1';
+
+function loadTodayMatchesSnapshot(todayCompact: string): MatchItem[] {
+  try {
+    const raw = window.localStorage.getItem(TODAY_CACHE_STORAGE_KEY);
+    if (!raw) return [];
+    const parsed = JSON.parse(raw) as { date?: string; savedAt?: number; matches?: MatchItem[] };
+    if (
+      parsed?.date === todayCompact &&
+      Array.isArray(parsed.matches) &&
+      typeof parsed.savedAt === 'number' &&
+      Date.now() - parsed.savedAt < 30 * 60_000
+    ) {
+      return parsed.matches;
+    }
+    return [];
+  } catch {
+    return [];
+  }
+}
+
+function saveTodayMatchesSnapshot(todayCompact: string, list: MatchItem[]): void {
+  try {
+    if (list.length === 0) return;
+    window.localStorage.setItem(
+      TODAY_CACHE_STORAGE_KEY,
+      JSON.stringify({ date: todayCompact, savedAt: Date.now(), matches: list.slice(0, 140) })
+    );
+  } catch {
+    // ignore storage quota errors
+  }
+}
+
+function matchesSignature(list: MatchItem[]): string {
+  return list
+    .map(
+      (m) =>
+        `${m.id}:${m.state}:${m.shortDetail}:${m.displayClock}:${m.home.score}-${m.away.score}:${m.incidents.length}`
+    )
+    .join('|');
 }
 
 function getRelativeLabel(d: Date): string {
@@ -246,10 +292,19 @@ export default function App() {
   const isViewingToday = useMemo(() => formatCompactDate(new Date()) === dateCompact, [dateCompact]);
 
   // Live matches data + instant client-side cache by date (0ms tab/day switching!)
-  const [matches, setMatches] = useState<MatchItem[]>([]);
-  const prevMatchesRef = useRef<MatchItem[]>([]);
-  const matchesCacheRef = useRef<Map<string, MatchItem[]>>(new Map());
-  const [loading, setLoading] = useState(true);
+  const initialTodaySnapshot = useMemo(() => loadTodayMatchesSnapshot(formatCompactDate(new Date())), []);
+  const [matches, setMatches] = useState<MatchItem[]>(() => initialTodaySnapshot);
+  const prevMatchesRef = useRef<MatchItem[]>(initialTodaySnapshot);
+  const matchesSignatureRef = useRef<string>(
+    initialTodaySnapshot.length > 0 ? matchesSignature(initialTodaySnapshot) : ''
+  );
+  const fetchingMatchesRef = useRef<boolean>(false);
+  const matchesCacheRef = useRef<Map<string, MatchItem[]>>(
+    new Map(
+      initialTodaySnapshot.length > 0 ? [[formatCompactDate(new Date()), initialTodaySnapshot]] : []
+    )
+  );
+  const [loading, setLoading] = useState(() => initialTodaySnapshot.length === 0);
   const [error, setError] = useState('');
   const [lastUpdated, setLastUpdated] = useState('');
   const [filter, setFilter] = useState<MatchFilter>('all');
@@ -269,6 +324,10 @@ export default function App() {
   const soundPresetRef = useRef<SoundPresetId>(soundPreset);
   const [categories, setCategories] = useState<AlertCategoryPrefs>(() => loadCategoryPrefs());
   const categoriesRef = useRef<AlertCategoryPrefs>(categories);
+  const [inAppPopupEnabled, setInAppPopupEnabled] = useState<boolean>(() => loadInAppPopupEnabled());
+  const inAppPopupEnabledRef = useRef<boolean>(inAppPopupEnabled);
+  const [phonePushEnabled, setPhonePushEnabled] = useState<boolean>(() => loadPhonePushEnabled());
+  const phonePushEnabledRef = useRef<boolean>(phonePushEnabled);
   const [browserPermission, setBrowserPermission] = useState<NotificationPermission | 'unsupported'>(() => {
     if (typeof window === 'undefined' || !('Notification' in window)) return 'unsupported';
     return Notification.permission;
@@ -297,19 +356,36 @@ export default function App() {
     saveCategoryPrefs(categories);
   }, [categories]);
 
+  useEffect(() => {
+    inAppPopupEnabledRef.current = inAppPopupEnabled;
+    saveInAppPopupEnabled(inAppPopupEnabled);
+    if (!inAppPopupEnabled) setActiveBanner(null);
+  }, [inAppPopupEnabled]);
+
+  useEffect(() => {
+    phonePushEnabledRef.current = phonePushEnabled;
+    savePhonePushEnabled(phonePushEnabled);
+  }, [phonePushEnabled]);
+
   const dispatchAlert = useCallback((event: MatchAlertEvent, forcePlay = false) => {
     if (!forcePlay && !categoriesRef.current[event.category]) return;
     setAlertHistory((prev) => [event, ...prev.slice(0, 29)]);
-    setActiveBanner(event);
-    if (bannerTimerRef.current) window.clearTimeout(bannerTimerRef.current);
-    bannerTimerRef.current = window.setTimeout(() => {
-      setActiveBanner((curr) => (curr?.id === event.id ? null : curr));
-    }, 6000);
+
+    // Keep inside-the-app floating popup message OFF by default unless user turns it ON
+    if (inAppPopupEnabledRef.current) {
+      setActiveBanner(event);
+      if (bannerTimerRef.current) window.clearTimeout(bannerTimerRef.current);
+      bannerTimerRef.current = window.setTimeout(() => {
+        setActiveBanner((curr) => (curr?.id === event.id ? null : curr));
+      }, 6000);
+    }
 
     if (soundEnabledRef.current || forcePlay) {
       playAlertSound(event.type, soundPresetRef.current);
     }
-    fireBrowserNotification(event);
+    if (phonePushEnabledRef.current || forcePlay) {
+      fireBrowserNotification(event);
+    }
   }, []);
 
   const handleSelectPreset = useCallback(
@@ -339,23 +415,11 @@ export default function App() {
           const perm = await requestBrowserNotificationPermission();
           setBrowserPermission(perm);
         }
-        dispatchAlert(
-          {
-            id: `sub-${match.id}-${Date.now()}`,
-            matchId: match.id,
-            type: 'soon',
-            category: 'info',
-            title: `Following ${match.home.shortName} vs ${match.away.shortName}`,
-            body: 'Live alerts on for goals, cards, HT & FT.',
-            scoreLabel: '',
-            teamLogo: match.home.logo,
-            timestamp: Date.now(),
-          },
-          true
-        );
+        setToast(`Following ${match.home.shortName} vs ${match.away.shortName}`);
+        window.setTimeout(() => setToast(null), 2000);
       }
     },
-    [dispatchAlert]
+    []
   );
 
   const handleTestAlert = useCallback(
@@ -417,12 +481,18 @@ export default function App() {
     window.setTimeout(() => setToast((curr) => (curr === msg ? null : curr)), 2400);
   }, []);
 
-  // Fast fetch with instant cached render + background live diffing + direct ESPN CORS fallback
+  // Fast fetch with instant cached render + background live diffing + smooth startTransition updates
   const fetchMatches = useCallback(
     async (targetCompact: string, quiet = false) => {
+      if (quiet && fetchingMatchesRef.current) return;
+
       const cached = matchesCacheRef.current.get(targetCompact);
       if (!quiet && cached && cached.length > 0) {
-        setMatches(cached);
+        const sig = matchesSignature(cached);
+        if (sig !== matchesSignatureRef.current) {
+          matchesSignatureRef.current = sig;
+          setMatches(cached);
+        }
         prevMatchesRef.current = cached;
         setLoading(false);
       } else if (!quiet) {
@@ -430,6 +500,7 @@ export default function App() {
         setError('');
       }
 
+      fetchingMatchesRef.current = true;
       try {
         const result = await fetchMatchesWithFallback(targetCompact);
         if (result.error && result.matches.length === 0) {
@@ -446,13 +517,37 @@ export default function App() {
 
         matchesCacheRef.current.set(targetCompact, list);
         prevMatchesRef.current = list;
-        setMatches(list);
-        setError('');
-        setLastUpdated(new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit', second: '2-digit', hour12: false }));
-        setSelectedMatchId((curr) => (curr && list.some((m) => m.id === curr) ? curr : list[0]?.id ?? null));
+        if (targetCompact === formatCompactDate(new Date())) {
+          saveTodayMatchesSnapshot(targetCompact, list);
+        }
+
+        const nextSig = matchesSignature(list);
+        const applyUpdate = () => {
+          if (nextSig !== matchesSignatureRef.current || list.length === 0) {
+            matchesSignatureRef.current = nextSig;
+            setMatches(list);
+          }
+          setError('');
+          setLastUpdated(
+            new Date().toLocaleTimeString([], {
+              hour: '2-digit',
+              minute: '2-digit',
+              second: '2-digit',
+              hour12: false,
+            })
+          );
+          setSelectedMatchId((curr) => (curr && list.some((m) => m.id === curr) ? curr : list[0]?.id ?? null));
+        };
+
+        if (quiet) {
+          startTransition(applyUpdate);
+        } else {
+          applyUpdate();
+        }
       } catch {
         if (!quiet && !cached) setError('Unable to reach live football feed.');
       } finally {
+        fetchingMatchesRef.current = false;
         if (!quiet) setLoading(false);
       }
     },
@@ -465,12 +560,14 @@ export default function App() {
     fetchMatches(dateCompact);
   }, [dateCompact, accessStatus, fetchMatches]);
 
-  // Fast 3-second live polling on Today + instant refresh when returning to tab
+  // Fast 2-second smooth live polling on Today + instant refresh when returning to tab
   useEffect(() => {
     if (accessStatus !== 'granted' || !isViewingToday || activeLeagueView) return;
     const timer = window.setInterval(() => {
-      fetchMatches(dateCompact, true);
-    }, 3_000);
+      if (document.visibilityState === 'visible') {
+        fetchMatches(dateCompact, true);
+      }
+    }, 2_000);
     const onVisible = () => {
       if (document.visibilityState === 'visible') {
         fetchMatches(dateCompact, true);
@@ -798,16 +895,18 @@ export default function App() {
 
   return (
     <div className="min-h-screen flex flex-col bg-[#000000] text-white pb-32 lg:pb-10">
-      {/* Live Alert Floating Banner */}
-      <AlertsBanner
-        alert={activeBanner}
-        onDismiss={() => setActiveBanner(null)}
-        onOpenMatch={(matchId) => {
-          setActiveTab('scores');
-          setSelectedMatchId(matchId);
-          if (window.innerWidth < 1024) setMobileDrawerOpen(true);
-        }}
-      />
+      {/* Live Alert Floating Banner (only shown if user enables In-App Message Popups in Settings) */}
+      {inAppPopupEnabled && (
+        <AlertsBanner
+          alert={activeBanner}
+          onDismiss={() => setActiveBanner(null)}
+          onOpenMatch={(matchId) => {
+            setActiveTab('scores');
+            setSelectedMatchId(matchId);
+            if (window.innerWidth < 1024) setMobileDrawerOpen(true);
+          }}
+        />
+      )}
 
       {/* Spacious OLED Header — STRICTLY ONE LOGO */}
       <header className="sticky top-0 z-40 bg-[#0A0B0D]/95 backdrop-blur-xl border-b border-white/[0.06]">
@@ -997,6 +1096,8 @@ export default function App() {
             soundEnabled={soundEnabled}
             soundPreset={soundPreset}
             categories={categories}
+            inAppPopupEnabled={inAppPopupEnabled}
+            phonePushEnabled={phonePushEnabled}
             browserPermission={browserPermission}
             onBack={() => setActiveTab('scores')}
             onOpenAuth={() => setActiveTab('auth')}
@@ -1009,6 +1110,20 @@ export default function App() {
             onSelectPreset={handleSelectPreset}
             onToggleCategory={(cat) => {
               setCategories((prev) => ({ ...prev, [cat]: !prev[cat] }));
+            }}
+            onToggleInAppPopup={() => {
+              setInAppPopupEnabled((prev) => {
+                const next = !prev;
+                showToast(next ? 'In-app popups turned on' : 'In-app popups turned off');
+                return next;
+              });
+            }}
+            onTogglePhonePush={() => {
+              setPhonePushEnabled((prev) => {
+                const next = !prev;
+                showToast(next ? 'Phone notifications on' : 'Phone notifications off');
+                return next;
+              });
             }}
             onRequestPermission={async () => {
               const perm = await requestBrowserNotificationPermission();

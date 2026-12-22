@@ -177,6 +177,23 @@ const scoreboardCache = new Map<string, CacheEntry<unknown>>();
 const summaryCache = new Map<string, CacheEntry<unknown>>();
 const standingsCache = new Map<string, CacheEntry<unknown>>();
 const revokedTokens = new Set<string>();
+const overduePatchCache = new Map<
+  string,
+  {
+    patch: {
+      state: 'pre' | 'in' | 'post';
+      statusName: string;
+      statusDetail: string;
+      shortDetail: string;
+      displayClock: string;
+      period: number;
+      homeScore: number;
+      awayScore: number;
+    } | null;
+    expiresAt: number;
+  }
+>();
+const reconcilingMatchIds = new Set<string>();
 
 // ---- Password hashing & token helpers ----
 function hashPassword(password: string, salt?: string): { hash: string; salt: string } {
@@ -508,7 +525,7 @@ async function startServer() {
       const leagueTarget = rawLeague === 'all' || ALLOWED_LEAGUES.has(rawLeague) ? rawLeague : 'all';
       const cacheKey = `${leagueTarget}:${rawDate}`;
       const isToday = rawDate === getTodayCompact();
-      const ttl = isToday ? 2_000 : 180_000;
+      const ttl = isToday ? 1_500 : 180_000;
 
       const hit = scoreboardCache.get(cacheKey);
       if (hit && Date.now() < hit.expiresAt) {
@@ -519,10 +536,14 @@ async function startServer() {
       const targetUrl = `https://site.api.espn.com/apis/site/v2/sports/soccer/${encodeURIComponent(leagueTarget)}/scoreboard?dates=${rawDate}&limit=500`;
       const response = await fetch(targetUrl, {
         headers: { 'Accept': 'application/json', 'User-Agent': 'CorrectSofa/1.0' },
-        signal: AbortSignal.timeout(8000),
+        signal: AbortSignal.timeout(6500),
       });
 
       if (!response.ok) {
+        if (hit) {
+          res.json(hit.data);
+          return;
+        }
         res.status(502).json({ error: 'Unable to reach live football feed' });
         return;
       }
@@ -542,19 +563,41 @@ async function startServer() {
 
       let matches = rawEvents.map(normalizeEvent).filter((m) => m.id);
 
-      // Reconcile overdue "pre" matches directly against ESPN summary + Google RSS live check (fast parallel race)
+      // Fast non-blocking overdue fixture reconciliation (apply cached patches in 0ms, refresh in background)
       if (isToday) {
         const nowMs = Date.now();
         const overdue = matches
           .filter((m) => m.state === 'pre' && nowMs - new Date(m.date).getTime() >= 2 * 60_000)
-          .slice(0, 12);
-        if (overdue.length > 0) {
-          const patches = await Promise.all(
-            overdue.map(async (m) => {
+          .slice(0, 10);
+
+        const toReconcile: typeof overdue = [];
+        for (const m of overdue) {
+          const cachedPatch = overduePatchCache.get(m.id);
+          if (cachedPatch && nowMs < cachedPatch.expiresAt) {
+            if (cachedPatch.patch) {
+              const p = cachedPatch.patch;
+              m.state = p.state;
+              m.statusName = p.statusName;
+              m.statusDetail = p.statusDetail;
+              m.shortDetail = p.shortDetail;
+              m.displayClock = p.displayClock;
+              m.period = p.period;
+              m.home.score = p.homeScore;
+              m.away.score = p.awayScore;
+            }
+          } else if (!reconcilingMatchIds.has(m.id)) {
+            toReconcile.push(m);
+          }
+        }
+
+        if (toReconcile.length > 0) {
+          const reconcileTask = Promise.all(
+            toReconcile.map(async (m) => {
+              reconcilingMatchIds.add(m.id);
               try {
                 const sr = await fetch(
                   `https://site.api.espn.com/apis/site/v2/sports/soccer/all/summary?event=${encodeURIComponent(m.id)}`,
-                  { headers: { Accept: 'application/json', 'User-Agent': 'CorrectSofa/1.0' }, signal: AbortSignal.timeout(2500) }
+                  { headers: { Accept: 'application/json', 'User-Agent': 'CorrectSofa/1.0' }, signal: AbortSignal.timeout(1800) }
                 );
                 if (sr.ok) {
                   const sj = (await sr.json()) as Record<string, any>;
@@ -570,8 +613,7 @@ async function startServer() {
                       const comps: Record<string, any>[] = Array.isArray(hComp.competitors) ? hComp.competitors : [];
                       const hTeam = comps.find((c) => c.homeAway === 'home') || comps[0];
                       const aTeam = comps.find((c) => c.homeAway === 'away') || comps[1];
-                      return {
-                        id: m.id,
+                      const patch = {
                         state: patchedState,
                         statusName: sName,
                         statusDetail: String(sType.detail || m.statusDetail),
@@ -581,14 +623,15 @@ async function startServer() {
                         homeScore: Number.parseInt(String(hTeam?.score ?? m.home.score), 10) || 0,
                         awayScore: Number.parseInt(String(aTeam?.score ?? m.away.score), 10) || 0,
                       };
+                      overduePatchCache.set(m.id, { patch, expiresAt: Date.now() + 15_000 });
+                      return;
                     }
                   }
                 }
 
-                // Fast Google News Live Match Signal for overdue matches still not started on primary feed
                 const gRss = await fetch(
                   `https://news.google.com/rss/search?q=${encodeURIComponent(`${m.home.shortName} ${m.away.shortName} soccer live score`)}&hl=en-GB&gl=GB&ceid=GB:en`,
-                  { headers: { 'User-Agent': 'Mozilla/5.0' }, signal: AbortSignal.timeout(1800) }
+                  { headers: { 'User-Agent': 'Mozilla/5.0' }, signal: AbortSignal.timeout(1400) }
                 );
                 if (gRss.ok) {
                   const xml = await gRss.text();
@@ -596,14 +639,14 @@ async function startServer() {
                     .slice(1, 5)
                     .map((x) => x[1] || '');
                   const joined = titles.join(' | ');
-                  const hLow = m.home.shortName.toLowerCase();
-                  const aLow = m.away.shortName.toLowerCase();
-                  if (joined.toLowerCase().includes(hLow) && joined.toLowerCase().includes(aLow)) {
-                    const postp = /\b(postponed|cancelled|canceled|suspended)\b/i.test(joined);
-                    if (postp) {
-                      return {
-                        id: m.id,
-                        state: 'post' as const,
+                  if (
+                    joined.toLowerCase().includes(m.home.shortName.toLowerCase()) &&
+                    joined.toLowerCase().includes(m.away.shortName.toLowerCase()) &&
+                    /\b(postponed|cancelled|canceled|suspended)\b/i.test(joined)
+                  ) {
+                    overduePatchCache.set(m.id, {
+                      patch: {
+                        state: 'post',
                         statusName: 'STATUS_POSTPONED',
                         statusDetail: 'Postponed (Google News)',
                         shortDetail: 'Postponed',
@@ -611,32 +654,36 @@ async function startServer() {
                         period: 0,
                         homeScore: m.home.score,
                         awayScore: m.away.score,
-                      };
-                    }
+                      },
+                      expiresAt: Date.now() + 20_000,
+                    });
+                    return;
                   }
                 }
-                return null;
+                overduePatchCache.set(m.id, { patch: null, expiresAt: Date.now() + 12_000 });
               } catch {
-                return null;
+                overduePatchCache.set(m.id, { patch: null, expiresAt: Date.now() + 8_000 });
+              } finally {
+                reconcilingMatchIds.delete(m.id);
               }
             })
           );
-          const patchMap = new Map(patches.filter((p): p is NonNullable<typeof p> => Boolean(p)).map((p) => [p.id, p]));
-          matches = matches.map((m) => {
-            const p = patchMap.get(m.id);
-            if (!p) return m;
-            return {
-              ...m,
-              state: p.state,
-              statusName: p.statusName,
-              statusDetail: p.statusDetail,
-              shortDetail: p.shortDetail,
-              displayClock: p.displayClock,
-              period: p.period,
-              home: { ...m.home, score: p.homeScore },
-              away: { ...m.away, score: p.awayScore },
-            };
-          });
+
+          // Wait briefly (max 450ms) so fast patches apply immediately without delaying response
+          await Promise.race([reconcileTask, new Promise((r) => setTimeout(r, 450))]);
+          for (const m of matches) {
+            const c = overduePatchCache.get(m.id)?.patch;
+            if (c) {
+              m.state = c.state;
+              m.statusName = c.statusName;
+              m.statusDetail = c.statusDetail;
+              m.shortDetail = c.shortDetail;
+              m.displayClock = c.displayClock;
+              m.period = c.period;
+              m.home.score = c.homeScore;
+              m.away.score = c.awayScore;
+            }
+          }
         }
       }
 

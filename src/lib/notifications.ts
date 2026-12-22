@@ -55,6 +55,8 @@ const SUBS_STORAGE_KEY = 'correctsofa-alert-subs';
 const SOUND_STORAGE_KEY = 'correctsofa-alert-sound';
 const PRESET_STORAGE_KEY = 'correctsofa-sound-preset';
 const CATS_STORAGE_KEY = 'correctsofa-alert-cats';
+const INAPP_POPUP_STORAGE_KEY = 'correctsofa-inapp-popup';
+const PHONE_PUSH_STORAGE_KEY = 'correctsofa-phone-push';
 const FIRED_SOON_KEY = 'correctsofa-fired-soon';
 
 let audioCtx: AudioContext | null = null;
@@ -322,6 +324,41 @@ export function saveCategoryPrefs(prefs: AlertCategoryPrefs): void {
   }
 }
 
+export function loadInAppPopupEnabled(): boolean {
+  try {
+    const raw = window.localStorage.getItem(INAPP_POPUP_STORAGE_KEY);
+    // Default OFF so inside-the-app floating message popups stay off unless turned on
+    return raw === '1';
+  } catch {
+    return false;
+  }
+}
+
+export function saveInAppPopupEnabled(enabled: boolean): void {
+  try {
+    window.localStorage.setItem(INAPP_POPUP_STORAGE_KEY, enabled ? '1' : '0');
+  } catch {
+    // ignore
+  }
+}
+
+export function loadPhonePushEnabled(): boolean {
+  try {
+    const raw = window.localStorage.getItem(PHONE_PUSH_STORAGE_KEY);
+    return raw === null ? true : raw === '1';
+  } catch {
+    return true;
+  }
+}
+
+export function savePhonePushEnabled(enabled: boolean): void {
+  try {
+    window.localStorage.setItem(PHONE_PUSH_STORAGE_KEY, enabled ? '1' : '0');
+  } catch {
+    // ignore
+  }
+}
+
 export async function requestBrowserNotificationPermission(): Promise<NotificationPermission | 'unsupported'> {
   if (typeof window === 'undefined' || !('Notification' in window)) return 'unsupported';
   if (Notification.permission === 'granted') return 'granted';
@@ -336,6 +373,39 @@ export async function requestBrowserNotificationPermission(): Promise<Notificati
 export function fireBrowserNotification(event: MatchAlertEvent): void {
   if (typeof window === 'undefined' || !('Notification' in window)) return;
   if (Notification.permission !== 'granted') return;
+
+  // Android Chrome / WebViews require ServiceWorkerRegistration.showNotification when SW is registered
+  if ('serviceWorker' in navigator) {
+    navigator.serviceWorker
+      .getRegistration()
+      .then((reg) => {
+        if (reg && typeof reg.showNotification === 'function') {
+          return reg.showNotification(event.title, {
+            body: event.body,
+            tag: event.id,
+            icon: event.teamLogo || undefined,
+          });
+        }
+        new Notification(event.title, {
+          body: event.body,
+          tag: event.id,
+          icon: event.teamLogo || undefined,
+        });
+      })
+      .catch(() => {
+        try {
+          new Notification(event.title, {
+            body: event.body,
+            tag: event.id,
+            icon: event.teamLogo || undefined,
+          });
+        } catch {
+          // ignore
+        }
+      });
+    return;
+  }
+
   try {
     new Notification(event.title, {
       body: event.body,
