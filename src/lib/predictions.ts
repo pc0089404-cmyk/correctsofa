@@ -158,14 +158,16 @@ function estimateExpectedGoals(match: MatchItem): {
       ? awayTier * 0.42 + aFormVal * 0.28 + aRecVal * 0.3
       : aFormVal * 0.48 + aRecVal * 0.52;
 
-  const homeAdv = 0.06;
-  const diff = (homePower - awayPower) + homeAdv;
-  const totalBase = Math.max(2.05, Math.min(3.85, targetTotal));
-  const homeShare = Math.max(0.16, Math.min(0.84, 0.5 + diff * 0.92));
+  const homeAdv = 0.08;
+  const rawDiff = (homePower - awayPower) + homeAdv;
+  const tierDiff = (homeTier ?? 0.6) - (awayTier ?? 0.6);
+  const diff = rawDiff + tierDiff * 0.45;
+  const totalBase = Math.max(2.1, Math.min(3.9, targetTotal));
+  const homeShare = Math.max(0.18, Math.min(0.86, 0.5 + diff * 1.15));
 
   return {
-    lambdaH: Math.max(0.25, Math.min(3.4, totalBase * homeShare)),
-    lambdaA: Math.max(0.2, Math.min(3.1, totalBase * (1 - homeShare))),
+    lambdaH: Math.max(0.3, Math.min(3.6, totalBase * homeShare)),
+    lambdaA: Math.max(0.2, Math.min(3.2, totalBase * (1 - homeShare))),
     modelSource: 'Form & Record Model',
   };
 }

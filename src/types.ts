@@ -218,6 +218,7 @@ export interface MatchSummary {
   awayLineup: LineupPlayer[];
   incidents: MatchIncident[];
   h2hNotes: string[];
+  lastFiveGames?: Record<string, any>[];
 }
 
 export interface StandingRow {

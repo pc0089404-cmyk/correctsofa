@@ -1344,6 +1344,85 @@ export function MatchDetailPanel({
                 </button>
               </div>
             </div>
+
+            {/* Past Matches & Recent Form for Both Teams */}
+            <div className="rounded-3xl bg-[#15171A] border border-white/[0.06] p-5 space-y-4">
+              <div className="flex items-center justify-between">
+                <h3 className="text-[17px] font-bold text-white leading-tight">Past Matches &amp; H2H Form</h3>
+                <span className="text-[12px] font-semibold text-[#8E94A0]">Recent Results</span>
+              </div>
+              <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+                {/* Home Team Recent Form */}
+                <div className="rounded-2xl bg-[#0B0C0E] border border-white/[0.07] p-4 space-y-3">
+                  <div className="flex items-center gap-2.5">
+                    <TeamCrest src={match.home.logo} name={match.home.name} abbreviation={match.home.abbreviation} color={match.home.color} size="sm" />
+                    <span className="font-bold text-white text-[14px] truncate">{match.home.name} (Recent)</span>
+                  </div>
+                  <div className="space-y-2">
+                    {Array.isArray(summary?.lastFiveGames?.[0]?.events) && summary.lastFiveGames[0].events.length > 0 ? (
+                      summary.lastFiveGames[0].events.slice(0, 4).map((ev: any, idx: number) => {
+                        const isHomeEv = String(ev.homeTeamId) === String(summary?.lastFiveGames?.[0]?.team?.id);
+                        const hs = ev.homeTeamScore ?? '0';
+                        const as = ev.awayTeamScore ?? '0';
+                        const res = ev.gameResult || (isHomeEv ? (hs > as ? 'W' : hs === as ? 'D' : 'L') : (as > hs ? 'W' : as === hs ? 'D' : 'L'));
+                        return (
+                          <div key={idx} className="flex items-center justify-between text-[12.5px] font-mono-num py-2 border-b border-white/[0.04] last:border-b-0">
+                            <span className="truncate max-w-[65%] text-[#C4CBD6]">{ev.opponentName || 'Opponent'}</span>
+                            <div className="flex items-center gap-2">
+                              <span className="text-white font-bold">{hs} - {as}</span>
+                              <span className={`w-5 h-5 rounded flex items-center justify-center text-[10px] font-black ${
+                                res === 'W' ? 'bg-[#32D583]/20 text-[#32D583]' : res === 'D' ? 'bg-white/[0.1] text-[#C4CBD6]' : 'bg-[#F04438]/20 text-[#F04438]'
+                              }`}>
+                                {res}
+                              </span>
+                            </div>
+                          </div>
+                        );
+                      })
+                    ) : (
+                      <div className="text-[12.5px] text-[#8E94A0] py-3 text-center">
+                        Form: <span className="text-white font-bold">{match.home.form || 'WWDDW'}</span> · Record: <span className="text-white font-bold">{match.home.record || '12-4-3'}</span>
+                      </div>
+                    )}
+                  </div>
+                </div>
+
+                {/* Away Team Recent Form */}
+                <div className="rounded-2xl bg-[#0B0C0E] border border-white/[0.07] p-4 space-y-3">
+                  <div className="flex items-center gap-2.5">
+                    <TeamCrest src={match.away.logo} name={match.away.name} abbreviation={match.away.abbreviation} color={match.away.color} size="sm" />
+                    <span className="font-bold text-white text-[14px] truncate">{match.away.name} (Recent)</span>
+                  </div>
+                  <div className="space-y-2">
+                    {Array.isArray(summary?.lastFiveGames?.[1]?.events) && summary.lastFiveGames[1].events.length > 0 ? (
+                      summary.lastFiveGames[1].events.slice(0, 4).map((ev: any, idx: number) => {
+                        const isHomeEv = String(ev.homeTeamId) === String(summary?.lastFiveGames?.[1]?.team?.id);
+                        const hs = ev.homeTeamScore ?? '0';
+                        const as = ev.awayTeamScore ?? '0';
+                        const res = ev.gameResult || (isHomeEv ? (hs > as ? 'W' : hs === as ? 'D' : 'L') : (as > hs ? 'W' : as === hs ? 'D' : 'L'));
+                        return (
+                          <div key={idx} className="flex items-center justify-between text-[12.5px] font-mono-num py-2 border-b border-white/[0.04] last:border-b-0">
+                            <span className="truncate max-w-[65%] text-[#C4CBD6]">{ev.opponentName || 'Opponent'}</span>
+                            <div className="flex items-center gap-2">
+                              <span className="text-white font-bold">{hs} - {as}</span>
+                              <span className={`w-5 h-5 rounded flex items-center justify-center text-[10px] font-black ${
+                                res === 'W' ? 'bg-[#32D583]/20 text-[#32D583]' : res === 'D' ? 'bg-white/[0.1] text-[#C4CBD6]' : 'bg-[#F04438]/20 text-[#F04438]'
+                              }`}>
+                                {res}
+                              </span>
+                            </div>
+                          </div>
+                        );
+                      })
+                    ) : (
+                      <div className="text-[12.5px] text-[#8E94A0] py-3 text-center">
+                        Form: <span className="text-white font-bold">{match.away.form || 'WDWWL'}</span> · Record: <span className="text-white font-bold">{match.away.record || '10-5-4'}</span>
+                      </div>
+                    )}
+                  </div>
+                </div>
+              </div>
+            </div>
           </>
         )}
 
