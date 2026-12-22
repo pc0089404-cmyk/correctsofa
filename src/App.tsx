@@ -335,6 +335,17 @@ export default function App() {
   const [activeBanner, setActiveBanner] = useState<MatchAlertEvent | null>(null);
   const [alertHistory, setAlertHistory] = useState<MatchAlertEvent[]>([]);
   const bannerTimerRef = useRef<number | null>(null);
+  const [toast, setToast] = useState<string | null>(null);
+  const toastTimerRef = useRef<number | null>(null);
+
+  const showToast = useCallback((msg: string, durationMs = 5000) => {
+    if (toastTimerRef.current) window.clearTimeout(toastTimerRef.current);
+    setToast(msg);
+    toastTimerRef.current = window.setTimeout(() => {
+      setToast(null);
+      toastTimerRef.current = null;
+    }, durationMs);
+  }, []);
 
   useEffect(() => {
     subscribedIdsRef.current = subscribedIds;
@@ -377,7 +388,7 @@ export default function App() {
       if (bannerTimerRef.current) window.clearTimeout(bannerTimerRef.current);
       bannerTimerRef.current = window.setTimeout(() => {
         setActiveBanner((curr) => (curr?.id === event.id ? null : curr));
-      }, 6000);
+      }, 5000);
     }
 
     if (soundEnabledRef.current || forcePlay) {
@@ -395,10 +406,9 @@ export default function App() {
       soundPresetRef.current = preset;
       const meta = SOUND_PRESETS.find((p) => p.id === preset);
       playAlertSound('goal', preset);
-      setToast(`Sound: ${meta?.label || preset}`);
-      window.setTimeout(() => setToast(null), 2000);
+      showToast(`Sound: ${meta?.label || preset}`);
     },
-    []
+    [showToast]
   );
 
   const handleToggleAlert = useCallback(
@@ -407,19 +417,17 @@ export default function App() {
       const exists = subscribedIdsRef.current.includes(match.id);
       if (exists) {
         setSubscribedIds((prev) => prev.filter((id) => id !== match.id));
-        setToast(`Muted ${match.home.shortName} vs ${match.away.shortName}`);
-        window.setTimeout(() => setToast(null), 2000);
+        showToast(`Alerts off: ${match.home.shortName} vs ${match.away.shortName}`);
       } else {
         setSubscribedIds((prev) => [...prev, match.id]);
+        showToast(`Alerts on: ${match.home.shortName} vs ${match.away.shortName}`);
         if (typeof window !== 'undefined' && 'Notification' in window && Notification.permission === 'default') {
           const perm = await requestBrowserNotificationPermission();
           setBrowserPermission(perm);
         }
-        setToast(`Following ${match.home.shortName} vs ${match.away.shortName}`);
-        window.setTimeout(() => setToast(null), 2000);
       }
     },
-    []
+    [showToast]
   );
 
   const handleTestAlert = useCallback(
@@ -474,12 +482,6 @@ export default function App() {
   const [favorites, setFavorites] = useState<string[]>(() =>
     loadLocalFavorites(initialSession?.user?.id)
   );
-  const [toast, setToast] = useState<string | null>(null);
-
-  const showToast = useCallback((msg: string) => {
-    setToast(msg);
-    window.setTimeout(() => setToast((curr) => (curr === msg ? null : curr)), 2400);
-  }, []);
 
   // Fast fetch with instant cached render + background live diffing + smooth startTransition updates
   const fetchMatches = useCallback(
@@ -1598,10 +1600,20 @@ export default function App() {
         })}
       </nav>
 
-      {/* Lightweight Toast */}
+      {/* Full-Text Mobile-Safe Notification Toast (auto-removes after 5s) */}
       {toast && (
-        <div className="fixed bottom-24 lg:bottom-6 left-1/2 -translate-x-1/2 z-50 px-4 py-2 rounded-full bg-white text-black text-[12.5px] font-bold shadow-2xl whitespace-nowrap">
-          {toast}
+        <div className="fixed inset-x-0 bottom-[92px] lg:bottom-6 z-[120] flex justify-center px-4 pointer-events-none">
+          <div
+            role="status"
+            aria-live="polite"
+            onClick={() => {
+              if (toastTimerRef.current) window.clearTimeout(toastTimerRef.current);
+              setToast(null);
+            }}
+            className="pointer-events-auto w-fit max-w-full px-4 py-2.5 rounded-2xl bg-white text-black text-[13px] font-bold shadow-[0_12px_36px_rgba(0,0,0,0.65)] text-center leading-snug break-words cursor-pointer"
+          >
+            {toast}
+          </div>
         </div>
       )}
     </div>

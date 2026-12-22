@@ -96,8 +96,8 @@ export function AlertsBanner({ alert, onDismiss, onOpenMatch }: AlertsBannerProp
             )}
             <Volume2 className="w-3.5 h-3.5 text-[#758EFF] ml-auto shrink-0" />
           </div>
-          <div className="text-[14px] font-bold text-white truncate leading-snug">{alert.title}</div>
-          <div className="text-[12px] text-[#B8BDC7] truncate">{alert.body}</div>
+          <div className="text-[14px] font-bold text-white break-words leading-snug">{alert.title}</div>
+          <div className="text-[12px] text-[#B8BDC7] break-words leading-snug mt-0.5">{alert.body}</div>
         </div>
 
         <button

@@ -219,8 +219,8 @@ export function AlertsSheet({
                   }`}
                 >
                   <div className="min-w-0 flex-1">
-                    <div className="text-[15px] font-bold text-white truncate">{item.title}</div>
-                    <div className="text-[13.5px] text-[#98A0AD] truncate mt-0.5">{item.body}</div>
+                    <div className="text-[15px] font-bold text-white break-words leading-snug">{item.title}</div>
+                    <div className="text-[13.5px] text-[#98A0AD] break-words leading-snug mt-0.5">{item.body}</div>
                   </div>
                   <span className="text-[12px] font-mono-num text-[#8E94A0] shrink-0">
                     {new Date(item.timestamp).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}
