@@ -116,7 +116,11 @@ export default function App() {
     const checkAccess = async (attempt = 0) => {
       try {
         const res = await fetch('/api/access/check', {
-          headers: { Authorization: `Bearer ${savedToken}` },
+          cache: 'no-store',
+          headers: {
+            Authorization: `Bearer ${savedToken}`,
+            'X-Access-Token': savedToken,
+          },
         });
         if (!res.ok) throw new Error('status_' + res.status);
         const data = await res.json();

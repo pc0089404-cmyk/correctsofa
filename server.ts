@@ -459,6 +459,8 @@ function getTodayCompact(): string {
 async function startServer() {
   const app = express();
   app.use(express.json({ limit: '100kb' }));
+  app.use(express.urlencoded({ extended: false, limit: '100kb' }));
+  app.use(express.text({ type: 'text/plain', limit: '100kb' }));
 
   // Minimal security headers + APK/Capacitor CORS support for /api/* routes
   app.use((req, res, next) => {
@@ -1001,7 +1003,7 @@ async function startServer() {
   }
 
   // ---- IP Access Code Gate Verification (constant-time comparison, never exposed in client bundle) ----
-  const ACCESS_IP_CODE = (process.env.ACCESS_IP_CODE || '901306171268863').replace(/[\s\u200B-\u200D\uFEFF-]+/g, '').trim();
+  const ACCESS_IP_CODE = (process.env.ACCESS_IP_CODE || '3788373993874').replace(/[^\d]/g, '').trim();
   // Derived from the active IP code + server key so APK & Cloud Run instances validate tokens consistently
   // and changing ACCESS_IP_CODE automatically invalidates prior access tokens.
   const ACCESS_TOKEN_SECRET = crypto
@@ -1012,12 +1014,15 @@ async function startServer() {
   function normalizeIpInput(raw: string): string {
     return raw
       .replace(/[０-９]/g, (ch) => String.fromCharCode(ch.charCodeAt(0) - 0xfee0))
-      .replace(/[\s\u200B-\u200D\uFEFF-]+/g, '')
+      .replace(/[٠-٩]/g, (ch) => String.fromCharCode(ch.charCodeAt(0) - 0x0660 + 48))
+      .replace(/[۰-۹]/g, (ch) => String.fromCharCode(ch.charCodeAt(0) - 0x06f0 + 48))
+      .replace(/[^\d]/g, '')
       .trim();
   }
 
   function verifyAccessCode(candidate: string): boolean {
     const clean = normalizeIpInput(candidate);
+    if (!clean || !ACCESS_IP_CODE) return false;
     const a = Buffer.from(clean, 'utf-8');
     const b = Buffer.from(ACCESS_IP_CODE, 'utf-8');
     if (a.length !== b.length) return false;
@@ -1046,9 +1051,41 @@ async function startServer() {
     }
   }
 
+  function readAccessCookie(cookieHeader: string | undefined): string {
+    if (!cookieHeader) return '';
+    const prefix = 'correctsofa_access_token=';
+    for (const part of cookieHeader.split(';')) {
+      const trimmed = part.trim();
+      if (trimmed.startsWith(prefix)) {
+        try {
+          return decodeURIComponent(trimmed.slice(prefix.length));
+        } catch {
+          return trimmed.slice(prefix.length);
+        }
+      }
+    }
+    return '';
+  }
+
   app.post('/api/access/verify', (req: Request, res: Response) => {
-    const raw = req.body?.ipCode ?? req.body?.code;
-    const rawCode = typeof raw === 'string' ? normalizeIpInput(raw) : '';
+    res.setHeader('Cache-Control', 'no-store, no-cache, must-revalidate');
+    let bodyObj: Record<string, unknown> = {};
+    if (typeof req.body === 'string') {
+      try {
+        bodyObj = JSON.parse(req.body) as Record<string, unknown>;
+      } catch {
+        bodyObj = { ipCode: req.body };
+      }
+    } else if (req.body && typeof req.body === 'object') {
+      bodyObj = req.body as Record<string, unknown>;
+    }
+    const raw =
+      bodyObj.ipCode ??
+      bodyObj.code ??
+      bodyObj.ip ??
+      req.query.ipCode ??
+      req.query.code;
+    const rawCode = typeof raw === 'string' || typeof raw === 'number' ? normalizeIpInput(String(raw)) : '';
     if (!rawCode) {
       res.status(400).json({ ok: false, error: 'Please enter your IP number to continue.' });
       return;
@@ -1056,6 +1093,7 @@ async function startServer() {
     if (!verifyAccessCode(rawCode)) {
       res.status(401).json({
         ok: false,
+        wrongCode: true,
         error: 'Wrong IP number. Contact the admin to get your iPhone code for 2,500.',
         telegram: '@life682728',
       });
@@ -1065,10 +1103,12 @@ async function startServer() {
   });
 
   app.get('/api/access/check', (req: Request, res: Response) => {
+    res.setHeader('Cache-Control', 'no-store, no-cache, must-revalidate');
     const authHeader = typeof req.headers.authorization === 'string' ? req.headers.authorization.trim() : '';
     const bearer = authHeader.toLowerCase().startsWith('bearer ') ? authHeader.slice(7).trim() : '';
     const altHeader = typeof req.headers['x-access-token'] === 'string' ? req.headers['x-access-token'].trim() : '';
-    const token = bearer || altHeader;
+    const cookieToken = readAccessCookie(req.headers.cookie);
+    const token = bearer || altHeader || cookieToken;
     res.json({ ok: Boolean(token && verifyAccessToken(token)) });
   });
 

@@ -17,15 +17,19 @@ export function IpGateView({ onVerified }: IpGateViewProps) {
   const [ipCode, setIpCode] = useState('');
   const [submitting, setSubmitting] = useState(false);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
+  const [isWrongCodeError, setIsWrongCodeError] = useState(false);
   const [shake, setShake] = useState(false);
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
     const cleaned = ipCode
       .replace(/[０-９]/g, (ch) => String.fromCharCode(ch.charCodeAt(0) - 0xfee0))
-      .replace(/[\s\u200B-\u200D\uFEFF-]+/g, '')
+      .replace(/[٠-٩]/g, (ch) => String.fromCharCode(ch.charCodeAt(0) - 0x0660 + 48))
+      .replace(/[۰-۹]/g, (ch) => String.fromCharCode(ch.charCodeAt(0) - 0x06f0 + 48))
+      .replace(/[^\d]/g, '')
       .trim();
     if (!cleaned) {
+      setIsWrongCodeError(false);
       setErrorMsg('Please enter your IP number to continue.');
       return;
     }
@@ -34,19 +38,31 @@ export function IpGateView({ onVerified }: IpGateViewProps) {
     primeAudioContext();
     setSubmitting(true);
     setErrorMsg(null);
+    setIsWrongCodeError(false);
 
     try {
       const res = await fetch('/api/access/verify', {
         method: 'POST',
+        cache: 'no-store',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ ipCode: cleaned }),
       });
-      const data = await res.json().catch(() => ({}));
+      const rawText = await res.text();
+      let data: { ok?: boolean; accessToken?: string; error?: string; wrongCode?: boolean } = {};
+      try {
+        data = JSON.parse(rawText);
+      } catch {
+        data = {};
+      }
 
       if (!res.ok || !data?.ok || !data?.accessToken) {
+        const wrongCode = res.status === 401 || Boolean(data?.wrongCode);
+        setIsWrongCodeError(wrongCode);
         setErrorMsg(
           data?.error ||
-            'Wrong IP number. Contact the admin to get your iPhone code for 2,500.'
+            (wrongCode
+              ? 'Wrong IP number. Contact the admin to get your iPhone code for 2,500.'
+              : 'Could not reach verification server. Check your internet or reopen the app link and try again.')
         );
         setShake(true);
         setTimeout(() => setShake(false), 450);
@@ -55,6 +71,7 @@ export function IpGateView({ onVerified }: IpGateViewProps) {
 
       onVerified(data.accessToken);
     } catch {
+      setIsWrongCodeError(false);
       setErrorMsg('Connection error. Please check your internet and try again.');
     } finally {
       setSubmitting(false);
@@ -111,9 +128,11 @@ export function IpGateView({ onVerified }: IpGateViewProps) {
               </label>
               <input
                 id="ip-access-input"
+                name="access-ip-code"
                 type="text"
                 inputMode="numeric"
-                autoComplete="one-time-code"
+                pattern="[0-9]*"
+                autoComplete="off"
                 autoCapitalize="off"
                 autoCorrect="off"
                 spellCheck={false}
@@ -121,7 +140,10 @@ export function IpGateView({ onVerified }: IpGateViewProps) {
                 value={ipCode}
                 onChange={(e) => {
                   setIpCode(e.target.value);
-                  if (errorMsg) setErrorMsg(null);
+                  if (errorMsg) {
+                    setErrorMsg(null);
+                    setIsWrongCodeError(false);
+                  }
                 }}
                 className="w-full h-13 px-4 rounded-2xl bg-[#0B0C0E] border border-[#2C2F36] text-white placeholder-[#5C626E] text-[16px] font-semibold font-mono-num tracking-wider focus:outline-none focus:border-[#758EFF] transition-colors"
               />
@@ -146,29 +168,37 @@ export function IpGateView({ onVerified }: IpGateViewProps) {
             </button>
           </form>
 
-          {/* Wrong IP Alert + Telegram Admin Contact */}
+          {/* Wrong IP or Connection Alert + Telegram Admin Contact */}
           {errorMsg && (
             <div className="mt-4 rounded-2xl bg-[#F04438]/12 border border-[#F04438]/35 p-3.5 space-y-3">
               <div className="flex items-start gap-2.5">
                 <AlertCircle className="w-4 h-4 text-[#F97066] shrink-0 mt-0.5" />
                 <div className="text-[12.5px] leading-snug text-[#FEE4E2] font-medium">
-                  <p className="font-bold text-[#F97066] mb-0.5">Wrong IP Number</p>
-                  <p>
-                    Contact the admin to get your iPhone code for{' '}
-                    <span className="font-bold text-white">2,500</span>.
+                  <p className="font-bold text-[#F97066] mb-0.5">
+                    {isWrongCodeError ? 'Wrong IP Number' : 'Verification Error'}
                   </p>
+                  {isWrongCodeError ? (
+                    <p>
+                      Contact the admin to get your iPhone code for{' '}
+                      <span className="font-bold text-white">2,500</span>.
+                    </p>
+                  ) : (
+                    <p>{errorMsg}</p>
+                  )}
                 </div>
               </div>
 
-              <a
-                href={TELEGRAM_URL}
-                target="_blank"
-                rel="noopener noreferrer"
-                className="w-full h-10 rounded-full bg-[#229ED9] hover:bg-[#1E8FC4] text-white font-bold text-[13px] flex items-center justify-center gap-2 transition-colors active:scale-[0.98]"
-              >
-                <Send className="w-3.5 h-3.5" />
-                <span>Message Admin ({TELEGRAM_HANDLE})</span>
-              </a>
+              {isWrongCodeError && (
+                <a
+                  href={TELEGRAM_URL}
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  className="w-full h-10 rounded-full bg-[#229ED9] hover:bg-[#1E8FC4] text-white font-bold text-[13px] flex items-center justify-center gap-2 transition-colors active:scale-[0.98]"
+                >
+                  <Send className="w-3.5 h-3.5" />
+                  <span>Message Admin ({TELEGRAM_HANDLE})</span>
+                </a>
+              )}
             </div>
           )}
 
