@@ -9,7 +9,6 @@ import {
   ChevronUp,
   Flame,
   Globe,
-  LogOut,
   RefreshCw,
   Search,
   SlidersHorizontal,
@@ -66,8 +65,9 @@ import { SlipsView } from './components/SlipsView';
 import { PredictionsHubView } from './components/PredictionsHubView';
 import { TeamProfileView } from './components/TeamProfileView';
 import { TeamCrest } from './components/TeamCrest';
+import { ProfileSettingsView } from './components/ProfileSettingsView';
 
-type PageTab = 'scores' | 'predictions' | 'alerts' | 'slips' | 'standings' | 'auth';
+type PageTab = 'scores' | 'predictions' | 'alerts' | 'slips' | 'standings' | 'auth' | 'profile';
 type MainMode = 'matches' | 'leagues';
 type MatchFilter = 'all' | 'live' | 'upcoming' | 'finished' | 'pinned';
 
@@ -119,11 +119,13 @@ export default function App() {
       return;
     }
 
-    fetch('/api/access/check', {
-      headers: { Authorization: `Bearer ${savedToken}` },
-    })
-      .then((res) => (res.ok ? res.json() : null))
-      .then((data) => {
+    const checkAccess = async (attempt = 0) => {
+      try {
+        const res = await fetch('/api/access/check', {
+          headers: { Authorization: `Bearer ${savedToken}` },
+        });
+        if (!res.ok) throw new Error('status_' + res.status);
+        const data = await res.json();
         if (cancelled) return;
         if (data?.ok) {
           setAccessStatus('granted');
@@ -135,10 +137,19 @@ export default function App() {
           }
           setAccessStatus('locked');
         }
-      })
-      .catch(() => {
-        if (!cancelled) setAccessStatus('locked');
-      });
+      } catch {
+        if (cancelled) return;
+        if (attempt < 1) {
+          window.setTimeout(() => {
+            if (!cancelled) void checkAccess(attempt + 1);
+          }, 500);
+          return;
+        }
+        setAccessStatus('locked');
+      }
+    };
+
+    void checkAccess(0);
 
     return () => {
       cancelled = true;
@@ -324,7 +335,6 @@ export default function App() {
   const [bearerToken, setBearerToken] = useState<string | null>(null);
   const [pendingGoogleUid, setPendingGoogleUid] = useState<string | null>(null);
   const [pendingGoogleEmail, setPendingGoogleEmail] = useState<string>('');
-  const [userMenuOpen, setUserMenuOpen] = useState(false);
   const [slips, setSlips] = useState<SavedSlip[]>([]);
   const [favorites, setFavorites] = useState<string[]>([]);
   const [toast, setToast] = useState<string | null>(null);
@@ -445,6 +455,7 @@ export default function App() {
   }, [matches]);
 
   const liveCount = useMemo(() => matches.filter((m) => m.state === 'in').length, [matches]);
+  const followedCount = useMemo(() => new Set([...subscribedIds, ...favorites]).size, [subscribedIds, favorites]);
 
   const filteredMatches = useMemo(() => {
     const q = searchQuery.trim().toLowerCase();
@@ -624,7 +635,6 @@ export default function App() {
   };
 
   const handleLogout = async () => {
-    setUserMenuOpen(false);
     if (user?.authProvider === 'google') {
       await signOut(auth);
     } else if (bearerToken) {
@@ -859,14 +869,18 @@ export default function App() {
             {([
               { id: 'scores', label: 'Football' },
               { id: 'predictions', label: 'Predict' },
-              { id: 'alerts', label: `Alerts${subscribedIds.length ? ` (${subscribedIds.length})` : ''}` },
+              { id: 'alerts', label: `Alerts${followedCount ? ` (${followedCount})` : ''}` },
               { id: 'slips', label: 'Slips' },
               { id: 'standings', label: 'Tables' },
+              { id: 'profile', label: 'Settings' },
             ] as const).map((item) => (
               <button
                 key={item.id}
                 type="button"
-                onClick={() => setActiveTab(item.id)}
+                onClick={() => {
+                  if (item.id === 'alerts' || item.id === 'profile') primeAudioContext();
+                  setActiveTab(item.id);
+                }}
                 className={`py-1 whitespace-nowrap cursor-pointer transition-colors ${
                   activeTab === item.id ? 'text-[#8DA2FF]' : 'text-[#8E94A0] hover:text-white'
                 }`}
@@ -884,7 +898,7 @@ export default function App() {
                 primeAudioContext();
                 setActiveTab('alerts');
               }}
-              aria-label="Open match alerts"
+              aria-label="Open followed matches and messages"
               className={`relative w-11 h-11 rounded-full inline-flex items-center justify-center border transition-colors cursor-pointer ${
                 activeTab === 'alerts'
                   ? 'bg-[#5C7CFA] border-[#8DA2FF] text-white'
@@ -892,64 +906,34 @@ export default function App() {
               }`}
             >
               <Bell className="w-5 h-5" />
-              {subscribedIds.length > 0 && (
+              {followedCount > 0 && (
                 <span className="absolute -top-0.5 -right-0.5 w-5 h-5 rounded-full bg-[#F04438] text-[10px] font-extrabold flex items-center justify-center text-white">
-                  {subscribedIds.length}
+                  {followedCount}
                 </span>
               )}
             </button>
 
-            <div className="relative">
+            <button
+              type="button"
+              onClick={() => {
+                primeAudioContext();
+                setActiveTab('profile');
+              }}
+              aria-label="Open profile and settings"
+              className={`w-11 h-11 rounded-full inline-flex items-center justify-center border transition-colors cursor-pointer ${
+                activeTab === 'profile'
+                  ? 'bg-[#5C7CFA] border-[#8DA2FF] text-white'
+                  : user
+                    ? 'bg-[#5C7CFA]/85 border-[#758EFF]/60 text-white hover:bg-[#5C7CFA]'
+                    : 'bg-[#15171A] border-white/[0.12] text-white/90 hover:border-[#758EFF]'
+              }`}
+            >
               {user ? (
-                <>
-                  <button
-                    type="button"
-                    onClick={() => setUserMenuOpen((prev) => !prev)}
-                    aria-label="Account menu"
-                    className="w-11 h-11 rounded-full bg-[#5C7CFA] text-white font-bold text-[13px] inline-flex items-center justify-center uppercase cursor-pointer"
-                  >
-                    {user.username.slice(0, 2)}
-                  </button>
-                  {userMenuOpen && (
-                    <div className="absolute right-0 top-13 w-60 bg-[#15171A] border border-white/[0.1] rounded-2xl shadow-2xl p-2 z-50">
-                      <div className="px-3 py-2.5 border-b border-white/[0.06]">
-                        <div className="text-[14px] font-bold text-white truncate">@{user.username}</div>
-                        <div className="text-[12px] font-mono-num text-[#8E94A0] truncate">
-                          SportyBet: {user.sportyBetNumber}
-                        </div>
-                      </div>
-                      <button
-                        type="button"
-                        onClick={() => {
-                          setUserMenuOpen(false);
-                          setActiveTab('slips');
-                        }}
-                        className="w-full text-left px-3 py-3 text-[13.5px] font-semibold text-white rounded-xl hover:bg-white/[0.06] mt-1 cursor-pointer"
-                      >
-                        My Slips ({slips.length})
-                      </button>
-                      <button
-                        type="button"
-                        onClick={handleLogout}
-                        className="w-full text-left px-3 py-3 text-[13.5px] font-semibold text-[#F97066] rounded-xl hover:bg-[#F04438]/12 flex items-center gap-2 cursor-pointer"
-                      >
-                        <LogOut className="w-4 h-4" />
-                        Log Out
-                      </button>
-                    </div>
-                  )}
-                </>
+                <span className="font-bold text-[13px] uppercase">{user.username.slice(0, 2)}</span>
               ) : (
-                <button
-                  type="button"
-                  onClick={() => setActiveTab('auth')}
-                  aria-label="Sign up or log in"
-                  className="w-11 h-11 rounded-full bg-[#15171A] border border-white/[0.12] text-white/90 inline-flex items-center justify-center hover:border-[#758EFF] cursor-pointer"
-                >
-                  <User className="w-5 h-5" />
-                </button>
+                <User className="w-5 h-5" />
               )}
-            </div>
+            </button>
           </div>
         </div>
       </header>
@@ -966,20 +950,23 @@ export default function App() {
             onSportyLogin={handleSportyLogin}
             onGoogleSignIn={handleGoogleSignIn}
             onCompleteGoogleProfile={handleCompleteGoogleProfile}
-            onCancel={() => setActiveTab('scores')}
+            onCancel={() => setActiveTab('profile')}
           />
         )}
 
-        {activeTab === 'alerts' && (
-          <AlertsSheet
-            subscribedIds={subscribedIds}
-            matches={matches}
+        {activeTab === 'profile' && (
+          <ProfileSettingsView
+            user={user}
+            slipsCount={slips.length}
+            favoritesCount={favorites.length}
             soundEnabled={soundEnabled}
             soundPreset={soundPreset}
             categories={categories}
             browserPermission={browserPermission}
-            alertHistory={alertHistory}
             onBack={() => setActiveTab('scores')}
+            onOpenAuth={() => setActiveTab('auth')}
+            onOpenSlips={() => setActiveTab('slips')}
+            onLogout={handleLogout}
             onToggleSound={() => {
               primeAudioContext();
               setSoundEnabled((prev) => !prev);
@@ -993,12 +980,28 @@ export default function App() {
               setBrowserPermission(perm);
             }}
             onTestAlert={handleTestAlert}
+          />
+        )}
+
+        {activeTab === 'alerts' && (
+          <AlertsSheet
+            subscribedIds={subscribedIds}
+            favorites={favorites}
+            matches={matches}
+            alertHistory={alertHistory}
+            onBack={() => setActiveTab('scores')}
+            onOpenSettings={() => {
+              primeAudioContext();
+              setActiveTab('profile');
+            }}
             onUnsubscribe={(id) => setSubscribedIds((prev) => prev.filter((x) => x !== id))}
+            onToggleFavorite={handleToggleFavorite}
             onSelectMatch={(id) => {
               setActiveTab('scores');
               setSelectedMatchId(id);
               if (window.innerWidth < 1024) setMobileDrawerOpen(true);
             }}
+            onClearMessages={() => setAlertHistory([])}
           />
         )}
 
@@ -1154,7 +1157,7 @@ export default function App() {
                       { id: 'all', label: `All (${matches.length})` },
                       { id: 'upcoming', label: 'Upcoming' },
                       { id: 'finished', label: 'Finished' },
-                      { id: 'pinned', label: `Following (${favorites.length + subscribedIds.length})` },
+                      { id: 'pinned', label: `Following (${followedCount})` },
                     ] as const).map((t) => (
                       <button
                         key={t.id}
@@ -1437,7 +1440,7 @@ export default function App() {
             >
               <Icon className="w-[21px] h-[21px]" />
               <span>{label}</span>
-              {id === 'alerts' && subscribedIds.length > 0 && (
+              {id === 'alerts' && followedCount > 0 && (
                 <span className="absolute top-2.5 right-[24%] w-2 h-2 rounded-full bg-[#F04438]" />
               )}
             </button>

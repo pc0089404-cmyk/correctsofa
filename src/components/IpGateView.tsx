@@ -21,7 +21,7 @@ export function IpGateView({ onVerified }: IpGateViewProps) {
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
-    const cleaned = ipCode.replace(/\s+/g, '');
+    const cleaned = ipCode.replace(/[\s\u200B-\u200D\uFEFF-]+/g, '').trim();
     if (!cleaned) {
       setErrorMsg('Please enter your IP number to continue.');
       return;
@@ -66,43 +66,43 @@ export function IpGateView({ onVerified }: IpGateViewProps) {
         style={{ background: 'radial-gradient(circle, #5C7CFA 0%, transparent 70%)' }}
       />
 
-      <div className="w-full max-w-[390px] relative z-10">
+      <div className="w-full max-w-[410px] relative z-10">
         {/* Brand Header */}
         <div className="flex flex-col items-center text-center mb-7">
-          <CorrectSofaLogo size={68} showWordmark={false} className="mb-4 drop-shadow-[0_10px_30px_rgba(92,124,250,0.35)]" />
-          <h1 className="text-[28px] font-extrabold tracking-tight leading-none text-white">
+          <CorrectSofaLogo size={72} showWordmark={false} className="mb-4 drop-shadow-[0_10px_30px_rgba(92,124,250,0.35)]" />
+          <h1 className="text-[30px] font-extrabold tracking-tight leading-none text-white">
             Correct<span className="text-[#758EFF]">Sofa</span>
           </h1>
-          <p className="text-[13px] text-[#8E94A0] mt-2 font-medium">
+          <p className="text-[14px] text-[#8E94A0] mt-2 font-medium">
             Live Football Scores &amp; Consensus Predictions
           </p>
         </div>
 
         {/* Access Gate Card */}
         <div
-          className={`bg-[#15171A] border border-white/[0.08] rounded-3xl p-5 shadow-2xl transition-transform ${
+          className={`bg-[#15171A] border border-white/[0.08] rounded-3xl p-6 shadow-2xl transition-transform ${
             shake ? 'animate-[shake_0.35s_ease-in-out]' : ''
           }`}
         >
-          <div className="flex items-center gap-2.5 mb-4">
-            <div className="w-9 h-9 rounded-full bg-[#5C7CFA]/15 border border-[#5C7CFA]/30 flex items-center justify-center text-[#758EFF]">
-              <Lock className="w-4 h-4" />
+          <div className="flex items-center gap-3 mb-5">
+            <div className="w-10 h-10 rounded-full bg-[#5C7CFA]/15 border border-[#5C7CFA]/30 flex items-center justify-center text-[#758EFF]">
+              <Lock className="w-4.5 h-4.5" />
             </div>
             <div>
-              <h2 className="text-[16px] font-bold text-white leading-tight">
+              <h2 className="text-[17px] font-bold text-white leading-tight">
                 Enter IP Number to Access
               </h2>
-              <p className="text-[11.5px] text-[#8E94A0]">
-                Verify your access code to open live scores
+              <p className="text-[12.5px] text-[#8E94A0]">
+                Verify once and stay logged in automatically
               </p>
             </div>
           </div>
 
-          <form onSubmit={handleSubmit} className="space-y-3.5">
+          <form onSubmit={handleSubmit} className="space-y-4">
             <div>
               <label
                 htmlFor="ip-access-input"
-                className="block text-[11px] font-semibold uppercase tracking-wider text-[#8E94A0] mb-1.5"
+                className="block text-[12px] font-semibold uppercase tracking-wider text-[#8E94A0] mb-1.5"
               >
                 IP Number
               </label>
@@ -110,14 +110,14 @@ export function IpGateView({ onVerified }: IpGateViewProps) {
                 id="ip-access-input"
                 type="text"
                 inputMode="numeric"
-                autoComplete="off"
+                autoComplete="one-time-code"
                 placeholder="Enter your IP number"
                 value={ipCode}
                 onChange={(e) => {
                   setIpCode(e.target.value);
                   if (errorMsg) setErrorMsg(null);
                 }}
-                className="w-full h-12 px-4 rounded-2xl bg-[#0B0C0E] border border-[#2C2F36] text-white placeholder-[#5C626E] text-[15px] font-semibold tracking-wider focus:outline-none focus:border-[#758EFF] transition-colors"
+                className="w-full h-13 px-4 rounded-2xl bg-[#0B0C0E] border border-[#2C2F36] text-white placeholder-[#5C626E] text-[16px] font-semibold font-mono-num tracking-wider focus:outline-none focus:border-[#758EFF] transition-colors"
               />
             </div>
 

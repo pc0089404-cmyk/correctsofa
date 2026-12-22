@@ -115,27 +115,27 @@ export function AuthView({
 
   return (
     <div className="min-h-[calc(100vh-70px)] flex flex-col items-center justify-center px-4 py-6 pb-28">
-      <div className="w-full max-w-[400px] mb-4">
+      <div className="w-full max-w-[420px] mb-4">
         <button
           type="button"
           onClick={onCancel}
-          className="inline-flex items-center gap-2 h-10 px-3.5 rounded-full bg-[#15171A] border border-white/[0.08] text-[13px] font-bold text-white hover:border-[#758EFF] transition-colors cursor-pointer"
+          className="inline-flex items-center gap-2 h-11 px-4 rounded-full bg-[#15171A] border border-white/[0.08] text-[14px] font-bold text-white hover:border-[#758EFF] transition-colors cursor-pointer"
         >
-          <ArrowLeft className="w-4 h-4" />
+          <ArrowLeft className="w-4.5 h-4.5" />
           <span>Back</span>
         </button>
       </div>
-      <div className="w-full max-w-[400px] bg-[#15171A] border border-white/[0.08] rounded-3xl overflow-hidden shadow-2xl">
+      <div className="w-full max-w-[420px] bg-[#15171A] border border-white/[0.08] rounded-3xl overflow-hidden shadow-2xl">
         {/* Clean Brand Header */}
-        <div className="bg-[#0F1115] border-b border-white/[0.06] px-5 py-5 text-white">
+        <div className="bg-[#0F1115] border-b border-white/[0.06] px-6 py-5 text-white">
           <div className="flex items-center justify-between gap-2">
-            <CorrectSofaLogo size={32} showWordmark />
-            <span className="inline-flex items-center gap-1 text-[10.5px] font-semibold text-[#8DA2FF]">
-              <ShieldCheck className="w-3.5 h-3.5" />
+            <CorrectSofaLogo size={34} showWordmark />
+            <span className="inline-flex items-center gap-1 text-[12px] font-semibold text-[#8DA2FF]">
+              <ShieldCheck className="w-4 h-4" />
               Live 1H/2H
             </span>
           </div>
-          <p className="text-[12px] text-[#8E94A0] mt-2 leading-relaxed">
+          <p className="text-[13px] text-[#8E94A0] mt-2 leading-relaxed">
             {needsGoogleProfileLink
               ? `Link your SportyBet number to ${googleEmail || 'your account'}.`
               : 'Save prediction slips & sync favorite matches across devices.'}
@@ -143,19 +143,19 @@ export function AuthView({
         </div>
 
         {/* Form Body */}
-        <div className="p-4 sm:p-5">
+        <div className="p-5 sm:p-6">
           {!needsGoogleProfileLink && (
-            <div className="grid grid-cols-2 p-0.5 bg-slate-100 dark:bg-[#0D1117] rounded-lg mb-3.5">
+            <div className="grid grid-cols-2 p-1 bg-[#0B0C0E] border border-white/[0.06] rounded-full mb-4">
               <button
                 type="button"
                 onClick={() => {
                   setMode('signup');
                   setError('');
                 }}
-                className={`py-1.5 text-xs font-semibold rounded-md transition-colors ${
+                className={`h-11 text-[13.5px] font-bold rounded-full transition-colors cursor-pointer ${
                   mode === 'signup'
-                    ? 'bg-white dark:bg-[#1E2636] text-slate-900 dark:text-white shadow-sm'
-                    : 'text-slate-500 dark:text-slate-400 hover:text-slate-900 dark:hover:text-white'
+                    ? 'bg-white text-black shadow-sm'
+                    : 'text-[#8E94A0] hover:text-white'
                 }`}
               >
                 Sign Up
@@ -166,10 +166,10 @@ export function AuthView({
                   setMode('login');
                   setError('');
                 }}
-                className={`py-1.5 text-xs font-semibold rounded-md transition-colors ${
+                className={`h-11 text-[13.5px] font-bold rounded-full transition-colors cursor-pointer ${
                   mode === 'login'
-                    ? 'bg-white dark:bg-[#1E2636] text-slate-900 dark:text-white shadow-sm'
-                    : 'text-slate-500 dark:text-slate-400 hover:text-slate-900 dark:hover:text-white'
+                    ? 'bg-white text-black shadow-sm'
+                    : 'text-[#8E94A0] hover:text-white'
                 }`}
               >
                 Log In
@@ -178,16 +178,16 @@ export function AuthView({
           )}
 
           {error && (
-            <div className="mb-3 px-3 py-2 rounded-lg bg-rose-50 dark:bg-rose-950/50 border border-rose-200 dark:border-rose-900 text-[11px] font-medium text-rose-700 dark:text-rose-300">
+            <div className="mb-4 px-4 py-3 rounded-2xl bg-[#F04438]/14 border border-[#F04438]/35 text-[13px] font-medium text-[#FEE4E2]">
               {error}
             </div>
           )}
 
-          <form onSubmit={handleSubmit} className="space-y-2.5">
+          <form onSubmit={handleSubmit} className="space-y-3.5">
             {(needsGoogleProfileLink || mode === 'signup') && (
               <>
                 <div>
-                  <label htmlFor="sportybet-number" className="block text-[11px] font-semibold text-slate-700 dark:text-slate-300 mb-1">
+                  <label htmlFor="sportybet-number" className="block text-[12px] font-semibold text-[#B8BDC7] mb-1.5">
                     SportyBet Number
                   </label>
                   <input
@@ -197,11 +197,11 @@ export function AuthView({
                     value={sportyBetNumber}
                     onChange={(e) => setSportyBetNumber(e.target.value)}
                     placeholder="e.g. 08012345678"
-                    className="w-full px-3 py-2 text-xs font-mono-num rounded-lg bg-slate-50 dark:bg-[#0D1117] border border-slate-200 dark:border-[#252F42] text-slate-900 dark:text-white placeholder:text-slate-400 focus:outline-none focus:ring-2 focus:ring-[#374DF5]"
+                    className="w-full h-12 px-4 text-[14.5px] font-mono-num rounded-2xl bg-[#0B0C0E] border border-[#2C2F36] text-white placeholder:text-[#5C626E] focus:outline-none focus:border-[#758EFF]"
                   />
                 </div>
                 <div>
-                  <label htmlFor="username" className="block text-[11px] font-semibold text-slate-700 dark:text-slate-300 mb-1">
+                  <label htmlFor="username" className="block text-[12px] font-semibold text-[#B8BDC7] mb-1.5">
                     Username
                   </label>
                   <input
@@ -213,7 +213,7 @@ export function AuthView({
                     value={username}
                     onChange={(e) => setUsername(e.target.value)}
                     placeholder="e.g. goal_hunter"
-                    className="w-full px-3 py-2 text-xs rounded-lg bg-slate-50 dark:bg-[#0D1117] border border-slate-200 dark:border-[#252F42] text-slate-900 dark:text-white placeholder:text-slate-400 focus:outline-none focus:ring-2 focus:ring-[#374DF5]"
+                    className="w-full h-12 px-4 text-[14.5px] rounded-2xl bg-[#0B0C0E] border border-[#2C2F36] text-white placeholder:text-[#5C626E] focus:outline-none focus:border-[#758EFF]"
                   />
                 </div>
               </>
@@ -221,7 +221,7 @@ export function AuthView({
 
             {!needsGoogleProfileLink && mode === 'login' && (
               <div>
-                <label htmlFor="identifier" className="block text-[11px] font-semibold text-slate-700 dark:text-slate-300 mb-1">
+                <label htmlFor="identifier" className="block text-[12px] font-semibold text-[#B8BDC7] mb-1.5">
                   Username or SportyBet Number
                 </label>
                 <input
@@ -231,14 +231,14 @@ export function AuthView({
                   value={identifier}
                   onChange={(e) => setIdentifier(e.target.value)}
                   placeholder="Enter username or SportyBet number"
-                  className="w-full px-3 py-2 text-xs rounded-lg bg-slate-50 dark:bg-[#0D1117] border border-slate-200 dark:border-[#252F42] text-slate-900 dark:text-white placeholder:text-slate-400 focus:outline-none focus:ring-2 focus:ring-[#374DF5]"
+                  className="w-full h-12 px-4 text-[14.5px] rounded-2xl bg-[#0B0C0E] border border-[#2C2F36] text-white placeholder:text-[#5C626E] focus:outline-none focus:border-[#758EFF]"
                 />
               </div>
             )}
 
             {!needsGoogleProfileLink && (
               <div>
-                <label htmlFor="password" className="block text-[11px] font-semibold text-slate-700 dark:text-slate-300 mb-1">
+                <label htmlFor="password" className="block text-[12px] font-semibold text-[#B8BDC7] mb-1.5">
                   Password
                 </label>
                 <div className="relative">
@@ -250,15 +250,15 @@ export function AuthView({
                     value={password}
                     onChange={(e) => setPassword(e.target.value)}
                     placeholder={mode === 'signup' ? 'Min 6 characters' : 'Your password'}
-                    className="w-full px-3 py-2 pr-9 text-xs rounded-lg bg-slate-50 dark:bg-[#0D1117] border border-slate-200 dark:border-[#252F42] text-slate-900 dark:text-white placeholder:text-slate-400 focus:outline-none focus:ring-2 focus:ring-[#374DF5]"
+                    className="w-full h-12 px-4 pr-11 text-[14.5px] rounded-2xl bg-[#0B0C0E] border border-[#2C2F36] text-white placeholder:text-[#5C626E] focus:outline-none focus:border-[#758EFF]"
                   />
                   <button
                     type="button"
                     onClick={() => setShowPassword((prev) => !prev)}
                     aria-label={showPassword ? 'Hide password' : 'Show password'}
-                    className="absolute right-2 top-1/2 -translate-y-1/2 p-1 text-slate-400 hover:text-slate-700 dark:hover:text-slate-200"
+                    className="absolute right-2.5 top-1/2 -translate-y-1/2 w-8 h-8 inline-flex items-center justify-center text-[#8E94A0] hover:text-white cursor-pointer"
                   >
-                    {showPassword ? <EyeOff className="w-3.5 h-3.5" /> : <Eye className="w-3.5 h-3.5" />}
+                    {showPassword ? <EyeOff className="w-4.5 h-4.5" /> : <Eye className="w-4.5 h-4.5" />}
                   </button>
                 </div>
               </div>
@@ -266,7 +266,7 @@ export function AuthView({
 
             {!needsGoogleProfileLink && mode === 'signup' && (
               <div>
-                <label htmlFor="confirm-password" className="block text-[11px] font-semibold text-slate-700 dark:text-slate-300 mb-1">
+                <label htmlFor="confirm-password" className="block text-[12px] font-semibold text-[#B8BDC7] mb-1.5">
                   Confirm Password
                 </label>
                 <input
@@ -277,7 +277,7 @@ export function AuthView({
                   value={confirmPassword}
                   onChange={(e) => setConfirmPassword(e.target.value)}
                   placeholder="Re-enter password"
-                  className="w-full px-3 py-2 text-xs rounded-lg bg-slate-50 dark:bg-[#0D1117] border border-slate-200 dark:border-[#252F42] text-slate-900 dark:text-white placeholder:text-slate-400 focus:outline-none focus:ring-2 focus:ring-[#374DF5]"
+                  className="w-full h-12 px-4 text-[14.5px] rounded-2xl bg-[#0B0C0E] border border-[#2C2F36] text-white placeholder:text-[#5C626E] focus:outline-none focus:border-[#758EFF]"
                 />
               </div>
             )}
@@ -285,7 +285,7 @@ export function AuthView({
             <button
               type="submit"
               disabled={loading}
-              className="w-full mt-1 py-2 px-3 text-xs font-bold text-white bg-[#374DF5] hover:bg-[#2A3DE0] disabled:opacity-60 rounded-lg transition-colors"
+              className="w-full h-12 mt-1 px-4 text-[14.5px] font-extrabold text-white bg-[#5C7CFA] hover:bg-[#4C6EF5] disabled:opacity-60 rounded-full transition-colors cursor-pointer"
             >
               {loading
                 ? 'Please wait…'
@@ -299,19 +299,19 @@ export function AuthView({
 
           {!needsGoogleProfileLink && (
             <>
-              <div className="flex items-center gap-2 my-3">
-                <div className="flex-1 h-px bg-slate-200 dark:bg-[#252F42]" />
-                <span className="text-[10px] font-medium text-slate-400">or</span>
-                <div className="flex-1 h-px bg-slate-200 dark:bg-[#252F42]" />
+              <div className="flex items-center gap-3 my-4">
+                <div className="flex-1 h-px bg-white/[0.08]" />
+                <span className="text-[12px] font-medium text-[#8E94A0]">or</span>
+                <div className="flex-1 h-px bg-white/[0.08]" />
               </div>
 
               <button
                 type="button"
                 disabled={loading}
                 onClick={handleGoogle}
-                className="w-full py-2 px-3 text-[11px] font-semibold text-slate-800 dark:text-slate-100 bg-white dark:bg-[#1C2433] border border-slate-200 dark:border-[#2F3B52] hover:bg-slate-50 dark:hover:bg-[#232D42] rounded-lg transition-colors inline-flex items-center justify-center gap-2"
+                className="w-full h-12 px-4 text-[14px] font-bold text-black bg-white hover:bg-[#EAECEF] rounded-full transition-colors inline-flex items-center justify-center gap-2.5 cursor-pointer"
               >
-                <svg className="w-3.5 h-3.5" viewBox="0 0 24 24" aria-hidden="true">
+                <svg className="w-4.5 h-4.5" viewBox="0 0 24 24" aria-hidden="true">
                   <path fill="#4285F4" d="M22.56 12.25c0-.78-.07-1.53-.2-2.25H12v4.26h5.92c-.26 1.37-1.04 2.53-2.21 3.31v2.77h3.57c2.08-1.92 3.28-4.74 3.28-8.09z" />
                   <path fill="#34A853" d="M12 23c2.97 0 5.46-.98 7.28-2.66l-3.57-2.77c-.98.66-2.23 1.06-3.71 1.06-2.86 0-5.29-1.93-6.16-4.53H2.18v2.84C3.99 20.53 7.7 23 12 23z" />
                   <path fill="#FBBC05" d="M5.84 14.09c-.22-.66-.35-1.36-.35-2.09s.13-1.43.35-2.09V7.07H2.18C1.43 8.55 1 10.22 1 12s.43 3.45 1.18 4.93l2.85-2.22.81-.62z" />
@@ -325,10 +325,10 @@ export function AuthView({
           <button
             type="button"
             onClick={onCancel}
-            className="w-full mt-3 py-1.5 text-[11px] font-semibold text-slate-600 dark:text-slate-400 hover:text-[#374DF5] dark:hover:text-[#A5B4FC] inline-flex items-center justify-center gap-1 transition-colors"
+            className="w-full mt-4 py-2 text-[13.5px] font-semibold text-[#8E94A0] hover:text-white inline-flex items-center justify-center gap-1.5 transition-colors cursor-pointer"
           >
             {isFirstScreen ? 'Skip & Browse Live Scores' : 'Back to Live Scores'}
-            <ArrowRight className="w-3 h-3" />
+            <ArrowRight className="w-4 h-4" />
           </button>
         </div>
       </div>

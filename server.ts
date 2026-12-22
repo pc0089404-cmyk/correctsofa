@@ -13,20 +13,36 @@ const __dirname = path.dirname(__filename);
 const PORT = Number(process.env.PORT) || 3000;
 const IS_PROD = process.env.NODE_ENV === 'production';
 
-// Cryptographic secret for HMAC-signed session tokens (random in-memory fallback when env var unset)
-const SESSION_SECRET = process.env.SESSION_SECRET && process.env.SESSION_SECRET.length >= 16
-  ? process.env.SESSION_SECRET
-  : crypto.randomBytes(32).toString('hex');
-
 // Data directory strictly inside project root
 const DATA_DIR = path.resolve(__dirname, '.data');
 const USERS_FILE = path.join(DATA_DIR, 'users.json');
 const SLIPS_FILE = path.join(DATA_DIR, 'slips.json');
 const FAVORITES_FILE = path.join(DATA_DIR, 'favorites.json');
+const SECRET_FILE = path.join(DATA_DIR, '.session_secret');
 
 if (!fs.existsSync(DATA_DIR)) {
   fs.mkdirSync(DATA_DIR, { recursive: true });
 }
+
+// Persistent cryptographic secret for HMAC-signed session/access tokens so logins survive restarts
+function loadOrCreateSessionSecret(): string {
+  if (process.env.SESSION_SECRET && process.env.SESSION_SECRET.length >= 16) {
+    return process.env.SESSION_SECRET;
+  }
+  try {
+    if (fs.existsSync(SECRET_FILE)) {
+      const existing = fs.readFileSync(SECRET_FILE, 'utf-8').trim();
+      if (existing.length >= 32) return existing;
+    }
+    const generated = crypto.randomBytes(32).toString('hex');
+    fs.writeFileSync(SECRET_FILE, generated, { encoding: 'utf-8', mode: 0o600 });
+    return generated;
+  } catch {
+    return crypto.randomBytes(32).toString('hex');
+  }
+}
+
+const SESSION_SECRET = loadOrCreateSessionSecret();
 
 interface StoredUser {
   id: string;
@@ -734,10 +750,15 @@ async function startServer() {
   }
 
   // ---- IP Access Code Gate Verification (constant-time comparison, never exposed in client bundle) ----
-  const ACCESS_IP_CODE = (process.env.ACCESS_IP_CODE || '901306171268863').trim();
+  const ACCESS_IP_CODE = (process.env.ACCESS_IP_CODE || '901306171268863').replace(/[\s\u200B-\u200D\uFEFF-]+/g, '').trim();
+
+  function normalizeIpInput(raw: string): string {
+    return raw.replace(/[\s\u200B-\u200D\uFEFF-]+/g, '').trim();
+  }
 
   function verifyAccessCode(candidate: string): boolean {
-    const a = Buffer.from(candidate.trim(), 'utf-8');
+    const clean = normalizeIpInput(candidate);
+    const a = Buffer.from(clean, 'utf-8');
     const b = Buffer.from(ACCESS_IP_CODE, 'utf-8');
     if (a.length !== b.length) return false;
     return crypto.timingSafeEqual(a, b);
@@ -767,7 +788,7 @@ async function startServer() {
 
   app.post('/api/access/verify', (req: Request, res: Response) => {
     const raw = req.body?.ipCode ?? req.body?.code;
-    const rawCode = typeof raw === 'string' ? raw.trim() : '';
+    const rawCode = typeof raw === 'string' ? normalizeIpInput(raw) : '';
     if (!rawCode) {
       res.status(400).json({ ok: false, error: 'Please enter your IP number to continue.' });
       return;
