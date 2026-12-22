@@ -708,8 +708,23 @@ export default function App() {
       if (filter === 'pinned' && !favorites.includes(m.id) && !subscribedIds.includes(m.id)) return false;
       if (selectedLeague !== 'all' && m.leagueName !== selectedLeague) return false;
       if (q) {
-        const hay = `${m.home.name} ${m.away.name} ${m.leagueName} ${m.country}`.toLowerCase();
-        if (!hay.includes(q)) return false;
+        const hay = `${m.home.name} ${m.home.shortName} ${m.home.abbreviation} ${m.away.name} ${m.away.shortName} ${m.away.abbreviation} ${m.leagueName} ${m.country}`.toLowerCase();
+        const parts = q.split(/\s+(?:vs|v)\s+/i).map((s) => s.trim()).filter(Boolean);
+        if (parts.length > 1) {
+          const matchA = hay.includes(parts[0]) || hay.includes(parts[0].replace(/man u/i, 'manchester united'));
+          const matchB = hay.includes(parts[1]) || hay.includes(parts[1].replace(/man city/i, 'manchester city'));
+          if (!(matchA && matchB)) return false;
+        } else {
+          const normalizedQ = q
+            .replace(/\bman u\b/i, 'manchester united')
+            .replace(/\bman city\b/i, 'manchester city')
+            .replace(/\bpsg\b/i, 'paris saint-germain')
+            .replace(/\bmadrid\b/i, 'real madrid');
+          const hayNormalized = hay
+            .replace(/\bmanchester united\b/g, 'manchester united man u')
+            .replace(/\bmanchester city\b/g, 'manchester city man city');
+          if (!hayNormalized.includes(q) && !hayNormalized.includes(normalizedQ)) return false;
+        }
       }
       return true;
     });

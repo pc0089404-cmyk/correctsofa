@@ -17,6 +17,7 @@ import {
 import { AppUser, ConsensusPrediction, MatchItem, MatchPrediction, MatchSummary } from '../types';
 import { fetchConsensusWithFallback, fetchMatchSummaryWithFallback } from '../lib/liveFallback';
 import { TeamCrest } from './TeamCrest';
+import { MatchPitchTracker } from './MatchPitchTracker';
 
 interface MatchDetailPanelProps {
   match: MatchItem;
