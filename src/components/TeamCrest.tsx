@@ -205,11 +205,15 @@ export function TeamCrest({ src, name, abbreviation, color = '#2563EB', size = '
   else if (stage === 'resolved_alt' && resolvedUrl) displaySrc = getAlternateCdnUrl(resolvedUrl);
 
   if (!displaySrc || stage === 'failed') {
-    const label = (abbreviation || name || 'FC').slice(0, size === 'lg' || size === 'xl' ? 3 : 2).toUpperCase();
+    const cleanAbbr = (abbreviation || name || 'FC').replace(/[^A-Za-z0-9]/g, '');
+    const label = (cleanAbbr || 'FC').slice(0, size === 'lg' || size === 'xl' ? 3 : 2).toUpperCase();
+    const baseColor = color && /^#[0-9A-Fa-f]{6}$/.test(color) ? color : '#3B82F6';
     return (
       <span
-        className={`${SIZE_CLASSES[size]} inline-flex items-center justify-center rounded-full font-display font-bold text-white shrink-0 select-none`}
-        style={{ backgroundColor: color || '#2563EB' }}
+        className={`${SIZE_CLASSES[size]} inline-flex items-center justify-center rounded-full font-display font-extrabold text-white shrink-0 select-none border border-white/25 shadow-sm`}
+        style={{
+          background: `linear-gradient(135deg, ${baseColor}, #1E293B)`,
+        }}
         aria-hidden="true"
       >
         {label}

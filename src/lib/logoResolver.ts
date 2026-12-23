@@ -1,8 +1,8 @@
 import { simpleCorsJsonGet } from './localAuth';
 
-const LOGO_STORAGE_KEY = 'correctsofa-logo-cache-v1';
+const LOGO_STORAGE_KEY = 'correctsofa-logo-cache-v2';
 const CACHE_TTL_MS = 24 * 60 * 60_000;
-const MAX_PERSISTED_ENTRIES = 260;
+const MAX_PERSISTED_ENTRIES = 450;
 
 interface CachedLogoEntry {
   url: string;
@@ -165,9 +165,25 @@ function normalizeClubSearchKey(name: string): string {
   return name
     .normalize('NFD')
     .replace(/[\u0300-\u036f]/g, '')
-    .replace(/\b(fc|ec|sc|ac|cf|afc|club|do sul|de|la|women|wfc|ladies)\b/gi, ' ')
+    .replace(/\b(fc|ec|sc|ac|cf|afc|club|fk|nk|sk|bk|if|ik|sv|ud|cd|ca|as|us|do sul|de|la|women|wfc|ladies)\b/gi, ' ')
+    .replace(/[^a-zA-Z0-9\s]/g, ' ')
     .replace(/\s+/g, ' ')
     .trim();
+}
+
+function scoreLogoCandidate(queryLower: string, candidateName: string): number {
+  const q = normalizeClubSearchKey(queryLower).toLowerCase();
+  const c = normalizeClubSearchKey(candidateName).toLowerCase();
+  if (!q || !c) return 0;
+  if (c === q) return 100;
+  if (c.startsWith(q) || q.startsWith(c)) return 80;
+  const qTokens = q.split(/\s+/).filter((t) => t.length >= 2);
+  const cTokens = c.split(/\s+/).filter((t) => t.length >= 2);
+  let hits = 0;
+  for (const qt of qTokens) {
+    if (cTokens.some((ct) => ct === qt || ct.includes(qt) || qt.includes(ct))) hits++;
+  }
+  return qTokens.length > 0 ? Math.round((hits / qTokens.length) * 70) : 0;
 }
 
 export async function resolveClientTeamLogo(name: string): Promise<string> {
@@ -203,7 +219,6 @@ export async function resolveClientTeamLogo(name: string): Promise<string> {
               hadCleanApiResponse = true;
               foundUrl = upgradeToHttpsUrl(typeof j?.logo === 'string' ? j.logo : '');
             } catch {
-              // Non-JSON HTML (e.g. APK wrapper / cookie interstitial) -> skip /api/team-logo
               apiLogoLookupFailedUntil = Date.now() + 5 * 60_000;
             }
           } else if (r.status === 404 || r.status === 403 || r.status === 401) {
@@ -230,30 +245,69 @@ export async function resolveClientTeamLogo(name: string): Promise<string> {
         );
         if (res.ok && res.data) {
           hadCleanApiResponse = true;
-          const teams = Array.isArray(res.data.teams) ? res.data.teams : [];
-          const soccerTeam = teams.find((t) => /soccer|football/i.test(String(t?.strSport || ''))) || teams[0];
-          const badge = upgradeToHttpsUrl(String(soccerTeam?.strBadge || soccerTeam?.strLogo || ''));
-          if (badge) {
-            foundUrl = badge;
-            break;
+          const teams = (Array.isArray(res.data.teams) ? res.data.teams : []).filter(
+            (t) => /soccer|football/i.test(String(t?.strSport || 'Soccer'))
+          );
+          teams.sort(
+            (a, b) =>
+              scoreLogoCandidate(key, String(b?.strTeam || '')) -
+              scoreLogoCandidate(key, String(a?.strTeam || ''))
+          );
+          for (const t of teams) {
+            const badge = upgradeToHttpsUrl(String(t?.strBadge || t?.strLogo || ''));
+            if (badge) {
+              foundUrl = badge;
+              break;
+            }
           }
+          if (foundUrl) break;
         }
       }
     }
 
-    // 3) Secondary direct CORS resolution via ESPN club search
-    if (!foundUrl && queries[0]) {
-      const espnRes = await simpleCorsJsonGet<{ items?: Array<Record<string, any>> }>(
-        `https://site.api.espn.com/apis/common/v3/search?query=${encodeURIComponent(queries[0])}&limit=4&type=team&sport=soccer`,
-        4000
-      );
-      if (espnRes.ok && espnRes.data) {
-        hadCleanApiResponse = true;
-        const items = Array.isArray(espnRes.data.items) ? espnRes.data.items : [];
-        for (const item of items) {
-          const candidate = upgradeToHttpsUrl(
-            String(item?.image?.default || item?.logos?.[0]?.href || item?.logo || '')
+    // 3) Secondary direct CORS resolution via ESPN common/v3 club search
+    if (!foundUrl) {
+      for (const q of queries.slice(0, 2)) {
+        const espnRes = await simpleCorsJsonGet<{ items?: Array<Record<string, any>> }>(
+          `https://site.api.espn.com/apis/common/v3/search?query=${encodeURIComponent(q)}&limit=5&type=team&sport=soccer`,
+          4000
+        );
+        if (espnRes.ok && espnRes.data) {
+          hadCleanApiResponse = true;
+          const items = Array.isArray(espnRes.data.items) ? [...espnRes.data.items] : [];
+          items.sort(
+            (a, b) =>
+              scoreLogoCandidate(key, String(b?.displayName || b?.name || '')) -
+              scoreLogoCandidate(key, String(a?.displayName || a?.name || ''))
           );
+          for (const item of items) {
+            const candidate = upgradeToHttpsUrl(
+              String(item?.image?.default || item?.logos?.[0]?.href || item?.logo || '')
+            );
+            if (candidate) {
+              foundUrl = candidate;
+              break;
+            }
+          }
+          if (foundUrl) break;
+        }
+      }
+    }
+
+    // 4) Tertiary direct CORS resolution via ESPN search v2
+    if (!foundUrl && queries[0]) {
+      const wRes = await simpleCorsJsonGet<Record<string, any>>(
+        `https://site.web.api.espn.com/apis/search/v2?query=${encodeURIComponent(queries[0])}&limit=5&type=team`,
+        3500
+      );
+      if (wRes.ok && wRes.data) {
+        hadCleanApiResponse = true;
+        const contents: Record<string, any>[] = Array.isArray(wRes.data?.results?.[0]?.contents)
+          ? wRes.data.results[0].contents
+          : [];
+        for (const item of contents) {
+          if (item?.sport && item.sport !== 'soccer') continue;
+          const candidate = upgradeToHttpsUrl(String(item?.image?.default || ''));
           if (candidate) {
             foundUrl = candidate;
             break;

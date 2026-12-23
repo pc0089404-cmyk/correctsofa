@@ -1,6 +1,7 @@
 import { memo } from 'react';
 import { Bell, BellRing } from 'lucide-react';
 import { MatchItem } from '../types';
+import { getLiveHalfInfo } from '../lib/liveTime';
 import { TeamCrest } from './TeamCrest';
 
 interface MatchRowProps {
@@ -31,7 +32,7 @@ export const MatchRow = memo(function MatchRow({
   const isLive = match.state === 'in';
   const isPost = match.state === 'post';
   const isPostponed = match.shortDetail.toLowerCase().includes('postp');
-  const isHT = isLive && match.shortDetail.toUpperCase().includes('HT');
+  const liveInfo = getLiveHalfInfo(match);
   const kickoffMs = new Date(match.date).getTime();
   const isOverdue =
     !isLive &&
@@ -41,9 +42,7 @@ export const MatchRow = memo(function MatchRow({
     Date.now() - kickoffMs >= 15 * 60_000;
 
   const timeLabel = isLive
-    ? isHT
-      ? 'HT'
-      : match.displayClock || 'LIVE'
+    ? liveInfo.compactTimeLabel || 'LIVE'
     : isPost
       ? isPostponed
         ? 'PPD'
@@ -61,20 +60,20 @@ export const MatchRow = memo(function MatchRow({
           onSelect();
         }
       }}
-      className={`flex items-center gap-4 px-5 py-4.5 cursor-pointer transition-colors border-b border-white/[0.06] last:border-b-0 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-[#758EFF] ${
+      className={`flex items-center gap-3.5 sm:gap-4 px-4 sm:px-5 py-4.5 cursor-pointer transition-colors border-b border-white/[0.06] last:border-b-0 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-[#758EFF] ${
         selected ? 'bg-[#111829]' : 'hover:bg-[#5C7CFA]/[0.06]'
       }`}
     >
-      {/* Left Time / Live Clock column */}
-      <div className="w-[70px] shrink-0 flex flex-col items-center justify-center text-center leading-tight">
+      {/* Left Time / Live Half + Minutes Left column */}
+      <div className="w-[82px] shrink-0 flex flex-col items-center justify-center text-center leading-tight">
         {isLive ? (
           <>
-            <span className="inline-flex items-center gap-1.5 text-[13.5px] font-extrabold text-[#F04438] font-mono-num">
-              <span className="w-2 h-2 rounded-full bg-[#F04438] animate-pulse" aria-hidden="true" />
+            <span className="inline-flex items-center gap-1.5 text-[13.5px] font-extrabold text-[#F43F5E] font-mono-num">
+              <span className="w-2 h-2 rounded-full bg-[#F43F5E] animate-pulse" aria-hidden="true" />
               {timeLabel}
             </span>
-            <span className="text-[10.5px] font-bold text-[#F04438]/90 mt-1 tracking-wider">
-              LIVE
+            <span className="text-[10px] font-bold text-[#FBBF24] mt-1 tracking-tight whitespace-nowrap font-mono-num">
+              {liveInfo.compactSubLabel}
             </span>
           </>
         ) : (

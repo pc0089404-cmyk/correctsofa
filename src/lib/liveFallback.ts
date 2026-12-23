@@ -245,26 +245,30 @@ function safeNormalizeEvents(
   return out;
 }
 
-async function enrichMissingMatchLogos(list: MatchItem[]): Promise<MatchItem[]> {
+async function enrichMissingMatchLogos(list: MatchItem[], maxResolve = 45): Promise<MatchItem[]> {
   if (!list.length) return list;
   const missingNames = new Set<string>();
   for (const m of list) {
     if (!m.home.logo && m.home.name) {
       const cached = getCachedClientLogo(m.home.name);
       if (cached.hit && cached.url) m.home.logo = cached.url;
-      else if (!cached.hit && missingNames.size < 12) missingNames.add(m.home.name);
+      else if (!cached.hit && missingNames.size < maxResolve) missingNames.add(m.home.name);
     }
     if (!m.away.logo && m.away.name) {
       const cached = getCachedClientLogo(m.away.name);
       if (cached.hit && cached.url) m.away.logo = cached.url;
-      else if (!cached.hit && missingNames.size < 12) missingNames.add(m.away.name);
+      else if (!cached.hit && missingNames.size < maxResolve) missingNames.add(m.away.name);
     }
   }
 
   if (missingNames.size > 0) {
     const names = Array.from(missingNames);
-    const task = Promise.allSettled(names.map((nm) => resolveClientTeamLogo(nm)));
-    await Promise.race([task, new Promise((r) => window.setTimeout(r, 1500))]);
+    const task = (async () => {
+      for (let i = 0; i < names.length; i += 10) {
+        await Promise.allSettled(names.slice(i, i + 10).map((nm) => resolveClientTeamLogo(nm)));
+      }
+    })();
+    await Promise.race([task, new Promise((r) => window.setTimeout(r, 1900))]);
     for (const m of list) {
       if (!m.home.logo && m.home.name) {
         const c = getCachedClientLogo(m.home.name);
@@ -379,7 +383,12 @@ export async function fetchMatchesWithFallback(dateCompact: string): Promise<{ m
     return { matches: serverRes.data.matches };
   }
 
-  // 2) Direct zero-preflight CORS fallback across both ESPN API hostnames (with XHR fallback)
+  // 2) Direct zero-preflight CORS fallback across both ESPN API hostnames + TheSportsDB daily country matches (for APKs)
+  const tsdbExtrasPromise = simpleCorsJsonGet<{ events?: Record<string, any>[] | null }>(
+    `https://www.thesportsdb.com/api/v1/json/123/eventsday.php?d=${encodeURIComponent(compactToIsoDate(dateCompact))}&s=Soccer`,
+    4500
+  );
+
   const fallbackUrls = [
     `https://site.api.espn.com/apis/site/v2/sports/soccer/all/scoreboard?dates=${encodeURIComponent(dateCompact)}&limit=500`,
     `https://site.web.api.espn.com/apis/site/v2/sports/soccer/all/scoreboard?dates=${encodeURIComponent(dateCompact)}&limit=500`,
@@ -392,11 +401,29 @@ export async function fetchMatchesWithFallback(dateCompact: string): Promise<{ m
       const rawEvents = Array.isArray(res.data.events) ? res.data.events : [];
       const normalized = safeNormalizeEvents(rawEvents);
 
+      // Merge extra country fixtures from TheSportsDB if not already present in ESPN
+      const tsdbRes = await Promise.race([
+        tsdbExtrasPromise,
+        new Promise<{ ok: false; data: null }>((r) => window.setTimeout(() => r({ ok: false, data: null }), 1200)),
+      ]);
+      if (tsdbRes.ok && tsdbRes.data && Array.isArray(tsdbRes.data.events)) {
+        const normKey = (m: MatchItem) =>
+          `${m.home.name.toLowerCase().replace(/[^a-z0-9]/g, '').slice(0, 8)}__${m.away.name.toLowerCase().replace(/[^a-z0-9]/g, '').slice(0, 8)}`;
+        const seenKeys = new Set(normalized.map(normKey));
+        for (const ev of tsdbRes.data.events) {
+          const item = normalizeSportsDbEvent(ev);
+          if (item && !seenKeys.has(normKey(item))) {
+            seenKeys.add(normKey(item));
+            normalized.push(item);
+          }
+        }
+      }
+
       // Reconcile overdue 'pre' fixtures directly via ESPN summary endpoint
       const nowMs = Date.now();
       const overdue = normalized
         .filter((m) => {
-          if (m.state !== 'pre' || !m.date) return false;
+          if (!/^\d{5,14}$/.test(m.id) || m.state !== 'pre' || !m.date) return false;
           const kick = new Date(m.date).getTime();
           return Number.isFinite(kick) && kick < nowMs - 4 * 60_000;
         })
@@ -495,6 +522,9 @@ export async function fetchMatchesWithFallback(dateCompact: string): Promise<{ m
 }
 
 export async function fetchMatchSummaryWithFallback(eventId: string): Promise<MatchSummary | null> {
+  if (/^(tsdb|gsearch)-/.test(eventId)) {
+    return null;
+  }
   const serverRes = await safeFetchJson<MatchSummary>(
     `/api/matches/${encodeURIComponent(eventId)}/summary`
   );
@@ -979,6 +1009,146 @@ export async function fetchSearchWithFallback(q: string): Promise<TeamSearchResu
   } catch {
     return [];
   }
+}
+
+function parseSearchTokensClient(raw: string): string[] {
+  const clean = raw
+    .toLowerCase()
+    .replace(/\b(last|past|previous|ago|days?|yesterday|today|tomorrow|live|score|scores|match|matches|vs|v)\b/gi, ' ')
+    .replace(/\b\d+\b/g, ' ')
+    .replace(/\s+/g, ' ')
+    .trim()
+    .replace(/\bpsg\b/g, 'paris saint-germain')
+    .replace(/\bman u\b|\bman utd\b/g, 'manchester united')
+    .replace(/\bman city\b/g, 'manchester city');
+  return Array.from(new Set(clean.split(/\s+/).filter((t) => t.length >= 2)));
+}
+
+function matchMatchesClientTokens(m: MatchItem, rawQ: string, tokens: string[]): boolean {
+  const hay = `${m.home.name} ${m.home.shortName} ${m.home.abbreviation} ${m.away.name} ${m.away.shortName} ${m.away.abbreviation} ${m.leagueName} ${m.country}`
+    .toLowerCase()
+    .replace(/\bmanchester united\b/g, 'manchester united man u man utd')
+    .replace(/\bmanchester city\b/g, 'manchester city man city')
+    .replace(/\bparis saint-germain\b|\bparis sg\b/g, 'paris saint-germain paris sg psg');
+  const qLow = rawQ.toLowerCase().trim();
+  if (hay.includes(qLow)) return true;
+  const vsParts = qLow
+    .replace(/\b(last|past|previous|ago|days?|yesterday|today|tomorrow|live|score|scores|match|matches)\b/gi, ' ')
+    .replace(/\b\d+\b/g, ' ')
+    .split(/\s+(?:vs|v)\s+/i)
+    .map((s) => parseSearchTokensClient(s))
+    .filter((a) => a.length > 0);
+  if (vsParts.length >= 2) {
+    return vsParts[0].every((t) => hay.includes(t)) && vsParts[1].every((t) => hay.includes(t));
+  }
+  return tokens.length > 0 && tokens.every((t) => hay.includes(t));
+}
+
+export async function fetchUniversalMatchSearchWithFallback(
+  rawQ: string,
+  localMatches: MatchItem[] = []
+): Promise<{ matches: MatchItem[]; googleGrounded: boolean }> {
+  const q = rawQ.trim();
+  if (q.length < 2) return { matches: [], googleGrounded: false };
+
+  const serverRes = await safeFetchJson<{ matches?: MatchItem[]; googleGrounded?: boolean }>(
+    `/api/matches/search?q=${encodeURIComponent(q)}`,
+    undefined,
+    8500
+  );
+  if (serverRes.isJson && serverRes.ok && Array.isArray(serverRes.data?.matches)) {
+    const cleaned = serverRes.data.matches.map((m) => ({
+      ...m,
+      incidents: Array.isArray(m?.incidents) ? m.incidents : [],
+    }));
+    return {
+      matches: await enrichMissingMatchLogos(cleaned, 36),
+      googleGrounded: Boolean(serverRes.data.googleGrounded),
+    };
+  }
+
+  // Standalone APK / direct CORS fallback across multi-date ESPN + TheSportsDB
+  const tokens = parseSearchTokensClient(q);
+  const collected: MatchItem[] = localMatches.filter((m) => matchMatchesClientTokens(m, q, tokens));
+
+  const formatOffsetCompact = (off: number) => {
+    const d = new Date();
+    d.setDate(d.getDate() + off);
+    return `${d.getFullYear()}${String(d.getMonth() + 1).padStart(2, '0')}${String(d.getDate()).padStart(2, '0')}`;
+  };
+
+  const vsSplit = q
+    .replace(/\b(last|past|previous|ago|days?|yesterday|today|tomorrow|live|score|scores|match|matches)\b/gi, ' ')
+    .replace(/\b\d+\b/g, ' ')
+    .split(/\s+(?:vs|v)\s+/i)
+    .map((s) => s.trim())
+    .filter(Boolean);
+
+  const espnDates = [0, -1, -2, 1];
+  const tasks: Promise<MatchItem[]>[] = [
+    ...espnDates.map(async (off) => {
+      const dc = formatOffsetCompact(off);
+      const r = await simpleCorsJsonGet<{ events?: Record<string, any>[] }>(
+        `https://site.api.espn.com/apis/site/v2/sports/soccer/all/scoreboard?dates=${dc}&limit=400`,
+        5500
+      );
+      if (!r.ok || !r.data) return [];
+      return safeNormalizeEvents(Array.isArray(r.data.events) ? r.data.events : []).filter((m) =>
+        matchMatchesClientTokens(m, q, tokens)
+      );
+    }),
+    ...([0, -1, -2] as const).map(async (off) => {
+      const dc = formatOffsetCompact(off);
+      const r = await simpleCorsJsonGet<{ events?: Record<string, any>[] | null }>(
+        `https://www.thesportsdb.com/api/v1/json/123/eventsday.php?d=${encodeURIComponent(compactToIsoDate(dc))}&s=Soccer`,
+        5500
+      );
+      if (!r.ok || !r.data) return [];
+      return (Array.isArray(r.data.events) ? r.data.events : [])
+        .map(normalizeSportsDbEvent)
+        .filter((x): x is MatchItem => Boolean(x && matchMatchesClientTokens(x, q, tokens)));
+    }),
+  ];
+
+  if (vsSplit.length >= 2) {
+    const eq = `${vsSplit[0].replace(/\bpsg\b/gi, 'Paris SG')}_vs_${vsSplit[1].replace(/\bpsg\b/gi, 'Paris SG')}`;
+    tasks.push(
+      simpleCorsJsonGet<{ event?: Record<string, any>[] | null }>(
+        `https://www.thesportsdb.com/api/v1/json/123/searchevents.php?e=${encodeURIComponent(eq)}`,
+        5000
+      ).then((r) =>
+        (Array.isArray(r.data?.event) ? r.data!.event : [])
+          .map(normalizeSportsDbEvent)
+          .filter((x): x is MatchItem => Boolean(x))
+      )
+    );
+  }
+
+  const settled = await Promise.allSettled(tasks);
+  for (const s of settled) {
+    if (s.status === 'fulfilled') collected.push(...s.value);
+  }
+
+  const deduped = new Map<string, MatchItem>();
+  for (const m of collected) {
+    const k = `${m.home.name.toLowerCase().replace(/[^a-z0-9]/g, '').slice(0, 8)}__${m.away.name.toLowerCase().replace(/[^a-z0-9]/g, '').slice(0, 8)}__${(m.date || '').slice(0, 10)}`;
+    const existing = deduped.get(k);
+    if (!existing || (existing.state !== 'in' && m.state === 'in')) {
+      deduped.set(k, m);
+    }
+  }
+
+  const list = Array.from(deduped.values()).sort((a, b) => {
+    const rank = (s: MatchState) => (s === 'in' ? 0 : s === 'pre' ? 1 : 2);
+    if (rank(a.state) !== rank(b.state)) return rank(a.state) - rank(b.state);
+    if (a.state === 'post') return new Date(b.date).getTime() - new Date(a.date).getTime();
+    return new Date(a.date).getTime() - new Date(b.date).getTime();
+  });
+
+  return {
+    matches: await enrichMissingMatchLogos(list.slice(0, 35), 36),
+    googleGrounded: false,
+  };
 }
 
 export async function fetchTeamScheduleWithFallback(teamId: string): Promise<TeamSchedulePayload | null> {

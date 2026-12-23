@@ -120,7 +120,7 @@ function addDays(base: Date, offset: number): Date {
   return next;
 }
 
-const TODAY_CACHE_STORAGE_KEY = 'correctsofa-today-cache-v1';
+const TODAY_CACHE_STORAGE_KEY = 'correctsofa-today-cache-v2';
 
 function loadTodayMatchesSnapshot(todayCompact: string, allowStale = false): MatchItem[] {
   try {
@@ -841,44 +841,48 @@ export default function App() {
   }, [accessStatus, isViewingToday, activeLeagueView, dateCompact, fetchMatches]);
 
   const predictionsCacheRef = useRef<Map<string, MatchPrediction>>(new Map());
+  const getOrLockPrediction = useCallback((m: MatchItem): MatchPrediction => {
+    let pred = predictionsCacheRef.current.get(m.id);
+    if (!pred) {
+      try {
+        const saved = window.localStorage.getItem(`correctsofa-locked-pred-v3-${m.id}`);
+        if (saved) {
+          pred = JSON.parse(saved) as MatchPrediction;
+        }
+      } catch {
+        // ignore storage errors
+      }
+    }
+    if (!pred) {
+      pred = computeMatchPrediction(m);
+      try {
+        window.localStorage.setItem(`correctsofa-locked-pred-v3-${m.id}`, JSON.stringify(pred));
+      } catch {
+        // ignore quota errors
+      }
+    }
+    const liveHt =
+      m.home.firstHalfScore !== null && m.away.firstHalfScore !== null
+        ? `${m.home.firstHalfScore}-${m.away.firstHalfScore}`
+        : (m.state === 'post' || (m.state === 'in' && m.period >= 2)) &&
+            m.home.score === 0 &&
+            m.away.score === 0
+          ? '0-0'
+          : pred.lockedFirstHalf;
+    if (liveHt !== pred.lockedFirstHalf) {
+      pred = { ...pred, lockedFirstHalf: liveHt };
+    }
+    predictionsCacheRef.current.set(m.id, pred);
+    return pred;
+  }, []);
+
   const predictions = useMemo<Record<string, MatchPrediction>>(() => {
     const map: Record<string, MatchPrediction> = {};
     for (const m of matches) {
-      let pred = predictionsCacheRef.current.get(m.id);
-      if (!pred) {
-        try {
-          const saved = window.localStorage.getItem(`correctsofa-locked-pred-v3-${m.id}`);
-          if (saved) {
-            pred = JSON.parse(saved) as MatchPrediction;
-          }
-        } catch {
-          // ignore storage errors
-        }
-      }
-      if (!pred) {
-        pred = computeMatchPrediction(m);
-        try {
-          window.localStorage.setItem(`correctsofa-locked-pred-v3-${m.id}`, JSON.stringify(pred));
-        } catch {
-          // ignore quota errors
-        }
-      }
-      const liveHt =
-        m.home.firstHalfScore !== null && m.away.firstHalfScore !== null
-          ? `${m.home.firstHalfScore}-${m.away.firstHalfScore}`
-          : (m.state === 'post' || (m.state === 'in' && m.period >= 2)) &&
-              m.home.score === 0 &&
-              m.away.score === 0
-            ? '0-0'
-            : pred.lockedFirstHalf;
-      if (liveHt !== pred.lockedFirstHalf) {
-        pred = { ...pred, lockedFirstHalf: liveHt };
-      }
-      predictionsCacheRef.current.set(m.id, pred);
-      map[m.id] = pred;
+      map[m.id] = getOrLockPrediction(m);
     }
     return map;
-  }, [matches]);
+  }, [matches, getOrLockPrediction]);
 
   const liveCount = useMemo(() => matches.filter((m) => m.state === 'in').length, [matches]);
   const followedCount = useMemo(() => new Set([...subscribedIds, ...favorites]).size, [subscribedIds, favorites]);
@@ -886,8 +890,6 @@ export default function App() {
   const filteredMatches = useMemo(() => {
     const q = searchQuery.trim().toLowerCase();
     return matches.filter((m) => {
-      // Hide country/club matches missing either logo on the Home feed; show them ONLY when searching
-      if (!q && filter !== 'pinned' && (!m.home.logo || !m.away.logo)) return false;
       if (filter === 'live' && m.state !== 'in') return false;
       if (filter === 'upcoming' && m.state !== 'pre') return false;
       if (filter === 'finished' && m.state !== 'post') return false;
@@ -998,8 +1000,8 @@ export default function App() {
 
   const selectedPrediction = useMemo(() => {
     if (!selectedMatch) return null;
-    return predictions[selectedMatch.id] || computeMatchPrediction(selectedMatch);
-  }, [selectedMatch, predictions]);
+    return predictions[selectedMatch.id] || getOrLockPrediction(selectedMatch);
+  }, [selectedMatch, predictions, getOrLockPrediction]);
 
   // App-controlled Auth & persistence handlers
   const loadSportyData = async (token: string, userId: string) => {
@@ -1500,7 +1502,8 @@ export default function App() {
             selectedMatchId={selectedMatchId}
             subscribedIds={subscribedIds}
             onSelectMatch={(match) => {
-              setCustomSelectedMatch(null);
+              const inCurrentFeed = matches.some((m) => m.id === match.id);
+              setCustomSelectedMatch(inCurrentFeed ? null : match);
               setActiveTab('scores');
               setActiveTeam(null);
               handleSelectMatch(match.id);

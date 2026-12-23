@@ -636,9 +636,25 @@ async function startServer() {
     return name
       .normalize('NFD')
       .replace(/[\u0300-\u036f]/g, '')
-      .replace(/\b(fc|ec|sc|ac|cf|afc|club|do sul|de|la)\b/gi, ' ')
+      .replace(/\b(fc|ec|sc|ac|cf|afc|club|fk|nk|sk|bk|if|ik|sv|ud|cd|ca|as|us|do sul|de|la|women|wfc|ladies)\b/gi, ' ')
+      .replace(/[^a-zA-Z0-9\s]/g, ' ')
       .replace(/\s+/g, ' ')
       .trim();
+  }
+
+  function scoreLogoCandidate(queryLower: string, candidateName: string): number {
+    const q = normalizeClubSearchKey(queryLower).toLowerCase();
+    const c = normalizeClubSearchKey(candidateName).toLowerCase();
+    if (!q || !c) return 0;
+    if (c === q) return 100;
+    if (c.startsWith(q) || q.startsWith(c)) return 80;
+    const qTokens = q.split(/\s+/).filter((t) => t.length >= 2);
+    const cTokens = c.split(/\s+/).filter((t) => t.length >= 2);
+    let hits = 0;
+    for (const qt of qTokens) {
+      if (cTokens.some((ct) => ct === qt || ct.includes(qt) || qt.includes(ct))) hits++;
+    }
+    return qTokens.length > 0 ? Math.round((hits / qTokens.length) * 70) : 0;
   }
 
   async function resolveExternalTeamLogo(rawName: string): Promise<string> {
@@ -651,12 +667,10 @@ async function startServer() {
 
     const job = (async () => {
       try {
-        const queries = Array.from(
-          new Set([
-            rawName.normalize('NFD').replace(/[\u0300-\u036f]/g, '').trim(),
-            normalizeClubSearchKey(rawName),
-          ].filter((q) => q.length >= 2))
-        );
+        const stripped = rawName.normalize('NFD').replace(/[\u0300-\u036f]/g, '').trim();
+        const compact = normalizeClubSearchKey(rawName);
+        const queries = Array.from(new Set([stripped, compact].filter((q) => q.length >= 2)));
+
         for (const q of queries) {
           try {
             const r = await fetch(
@@ -665,28 +679,42 @@ async function startServer() {
             );
             if (r.ok) {
               const j = (await r.json()) as { teams?: Array<Record<string, any>> | null };
-              const teams = Array.isArray(j?.teams) ? j.teams : [];
-              const soccerTeam = teams.find((t) => /soccer|football/i.test(String(t?.strSport || ''))) || teams[0];
-              const badge = parseSafeLogoUrl(soccerTeam?.strBadge || soccerTeam?.strLogo || '');
-              if (badge) {
-                externalLogoCache.set(key, { logo: badge, expiresAt: Date.now() + 24 * 60 * 60_000 });
-                return badge;
+              const teams = (Array.isArray(j?.teams) ? j.teams : []).filter(
+                (t) => /soccer|football/i.test(String(t?.strSport || 'Soccer'))
+              );
+              teams.sort(
+                (a, b) =>
+                  scoreLogoCandidate(key, String(b?.strTeam || '')) -
+                  scoreLogoCandidate(key, String(a?.strTeam || ''))
+              );
+              for (const t of teams) {
+                const badge = parseSafeLogoUrl(t?.strBadge || t?.strLogo || '');
+                if (badge) {
+                  externalLogoCache.set(key, { logo: badge, expiresAt: Date.now() + 24 * 60 * 60_000 });
+                  return badge;
+                }
               }
             }
           } catch {
             // Try next query or ESPN fallback
           }
         }
-        // Fallback: ESPN team search for clubs TheSportsDB misses or rate-limits
-        for (const q of queries.slice(0, 1)) {
+
+        // Fallback 1: ESPN common/v3 team search
+        for (const q of queries.slice(0, 2)) {
           try {
             const er = await fetch(
-              `https://site.api.espn.com/apis/common/v3/search?query=${encodeURIComponent(q)}&limit=4&type=team&sport=soccer`,
+              `https://site.api.espn.com/apis/common/v3/search?query=${encodeURIComponent(q)}&limit=5&type=team&sport=soccer`,
               { headers: { 'User-Agent': 'CorrectSofa/1.0' }, signal: AbortSignal.timeout(3500) }
             );
             if (er.ok) {
               const ej = (await er.json()) as { items?: Array<Record<string, any>> };
-              const items = Array.isArray(ej?.items) ? ej.items : [];
+              const items = Array.isArray(ej?.items) ? [...ej.items] : [];
+              items.sort(
+                (a, b) =>
+                  scoreLogoCandidate(key, String(b?.displayName || b?.name || '')) -
+                  scoreLogoCandidate(key, String(a?.displayName || a?.name || ''))
+              );
               for (const item of items) {
                 const candidate = parseSafeLogoUrl(
                   item?.image?.default || item?.logos?.[0]?.href || item?.logo || ''
@@ -701,6 +729,33 @@ async function startServer() {
             // ignore
           }
         }
+
+        // Fallback 2: ESPN site.web search v2
+        if (queries[0]) {
+          try {
+            const wr = await fetch(
+              `https://site.web.api.espn.com/apis/search/v2?query=${encodeURIComponent(queries[0])}&limit=5&type=team`,
+              { headers: { 'User-Agent': 'CorrectSofa/1.0' }, signal: AbortSignal.timeout(3200) }
+            );
+            if (wr.ok) {
+              const wj = (await wr.json()) as Record<string, any>;
+              const contents: Record<string, any>[] = Array.isArray(wj?.results?.[0]?.contents)
+                ? wj.results[0].contents
+                : [];
+              for (const item of contents) {
+                if (item?.sport && item.sport !== 'soccer') continue;
+                const candidate = parseSafeLogoUrl(item?.image?.default || '');
+                if (candidate) {
+                  externalLogoCache.set(key, { logo: candidate, expiresAt: Date.now() + 24 * 60 * 60_000 });
+                  return candidate;
+                }
+              }
+            }
+          } catch {
+            // ignore
+          }
+        }
+
         // Short negative cache so temporary rate limits heal quickly
         externalLogoCache.set(key, { logo: '', expiresAt: Date.now() + 90_000 });
         return '';
@@ -813,6 +868,213 @@ async function startServer() {
     }
   });
 
+  function compactToIsoServer(compact: string): string {
+    if (/^\d{8}$/.test(compact)) {
+      return `${compact.slice(0, 4)}-${compact.slice(4, 6)}-${compact.slice(6, 8)}`;
+    }
+    const d = new Date();
+    return `${d.getUTCFullYear()}-${String(d.getUTCMonth() + 1).padStart(2, '0')}-${String(d.getUTCDate()).padStart(2, '0')}`;
+  }
+
+  function compactDateWithOffset(offsetDays: number): string {
+    const d = new Date();
+    d.setUTCDate(d.getUTCDate() + offsetDays);
+    return `${d.getUTCFullYear()}${String(d.getUTCMonth() + 1).padStart(2, '0')}${String(d.getUTCDate()).padStart(2, '0')}`;
+  }
+
+  function makeTeamAbbr(name: string): string {
+    return name.replace(/[^A-Za-z0-9]/g, '').slice(0, 3).toUpperCase() || 'FC';
+  }
+
+  function buildMatchDedupeKey(homeName: string, awayName: string, dateStr: string): string {
+    const norm = (n: string) =>
+      normalizeClubSearchKey(n)
+        .toLowerCase()
+        .replace(/\b(paris saint germain|paris sg|psg)\b/g, 'psg')
+        .replace(/\b(manchester united|man united|man utd)\b/g, 'manutd')
+        .replace(/\b(manchester city|man city)\b/g, 'mancity')
+        .replace(/\s+/g, '');
+    const day = (dateStr || '').slice(0, 10);
+    return `${norm(homeName)}__${norm(awayName)}__${day}`;
+  }
+
+  function normalizeServerSportsDbEvent(ev: Record<string, any>) {
+    try {
+      const id = String(ev?.idEvent || '').trim();
+      const homeName = String(ev?.strHomeTeam || '').trim();
+      const awayName = String(ev?.strAwayTeam || '').trim();
+      if (!id || !homeName || !awayName) return null;
+      if (ev?.strSport && !/soccer|football/i.test(String(ev.strSport))) return null;
+
+      const statusStr = String(ev?.strStatus || ev?.strProgress || '').toUpperCase().trim();
+      const hs =
+        ev?.intHomeScore !== null && ev?.intHomeScore !== undefined && ev?.intHomeScore !== ''
+          ? Number.parseInt(String(ev.intHomeScore), 10)
+          : null;
+      const as =
+        ev?.intAwayScore !== null && ev?.intAwayScore !== undefined && ev?.intAwayScore !== ''
+          ? Number.parseInt(String(ev.intAwayScore), 10)
+          : null;
+
+      let state: 'pre' | 'in' | 'post' = 'pre';
+      if (
+        /\b(FT|AET|AP|POST|CANC|FINISHED|FINAL)\b/.test(statusStr) ||
+        (hs !== null && as !== null && !/\b(LIVE|1H|2H|HT|ET|PEN|IN\s*PLAY)\b/.test(statusStr) && !/^\d+'/.test(statusStr))
+      ) {
+        state = 'post';
+      } else if (/\b(LIVE|1H|2H|HT|ET|PEN|IN\s*PLAY)\b/.test(statusStr) || /^\d+'?$/.test(statusStr)) {
+        state = 'in';
+      }
+
+      const isoDate = ev?.strTimestamp
+        ? String(ev.strTimestamp).endsWith('Z')
+          ? String(ev.strTimestamp)
+          : `${ev.strTimestamp}Z`
+        : `${ev?.dateEvent || compactToIsoServer('')}T${ev?.strTime || '15:00:00'}Z`;
+
+      const rawMinMatch = statusStr.match(/(\d{1,3})/);
+      const minVal = rawMinMatch ? Number.parseInt(rawMinMatch[1], 10) : null;
+      const period =
+        state === 'in'
+          ? /\b2H\b/.test(statusStr) || (minVal !== null && minVal > 45)
+            ? 2
+            : 1
+          : state === 'post'
+            ? 2
+            : 0;
+
+      const displayClock =
+        state === 'in'
+          ? statusStr === 'HT'
+            ? 'HT'
+            : minVal !== null
+              ? `${minVal}'`
+              : String(ev?.strProgress || 'LIVE')
+          : '';
+
+      return {
+        id: `tsdb-${id}`,
+        date: isoDate,
+        name: `${homeName} vs ${awayName}`,
+        shortName: `${makeTeamAbbr(homeName)} vs ${makeTeamAbbr(awayName)}`,
+        leagueId: String(ev?.idLeague || 'tsdb'),
+        leagueSlug: 'all',
+        leagueName: String(ev?.strLeague || 'International Football'),
+        country: String(ev?.strCountry || 'World'),
+        roundName: ev?.intRound ? `Round ${ev.intRound}` : '',
+        state,
+        statusName: statusStr || (state === 'pre' ? 'STATUS_SCHEDULED' : state === 'post' ? 'STATUS_FINAL' : 'STATUS_IN_PROGRESS'),
+        statusDetail: statusStr || (state === 'pre' ? 'Scheduled' : state === 'post' ? 'FT' : 'LIVE'),
+        shortDetail: state === 'in' ? (displayClock || statusStr || 'LIVE') : state === 'post' ? 'FT' : 'Scheduled',
+        displayClock,
+        period,
+        venue: String(ev?.strVenue || ''),
+        broadcast: '',
+        home: {
+          id: String(ev?.idHomeTeam || `${id}-h`),
+          name: homeName,
+          shortName: homeName,
+          abbreviation: makeTeamAbbr(homeName),
+          logo: parseSafeLogoUrl(ev?.strHomeTeamBadge),
+          color: '#2563EB',
+          score: Number.isFinite(hs as number) ? (hs as number) : 0,
+          form: '',
+          record: '',
+          firstHalfScore: null,
+          varActive: false,
+          scoreCorrected: false,
+        },
+        away: {
+          id: String(ev?.idAwayTeam || `${id}-a`),
+          name: awayName,
+          shortName: awayName,
+          abbreviation: makeTeamAbbr(awayName),
+          logo: parseSafeLogoUrl(ev?.strAwayTeamBadge),
+          color: '#3B82F6',
+          score: Number.isFinite(as as number) ? (as as number) : 0,
+          form: '',
+          record: '',
+          firstHalfScore: null,
+          varActive: false,
+          scoreCorrected: false,
+        },
+        odds: null,
+        incidents: [],
+      };
+    } catch {
+      return null;
+    }
+  }
+
+  type NormalizedTsdbMatch = NonNullable<ReturnType<typeof normalizeServerSportsDbEvent>>;
+  const tsdbDailyCache = new Map<string, CacheEntry<NormalizedTsdbMatch[]>>();
+
+  async function fetchSportsDbDailyMatches(isoDate: string): Promise<NormalizedTsdbMatch[]> {
+    const hit = tsdbDailyCache.get(isoDate);
+    if (hit && Date.now() < hit.expiresAt) return hit.data;
+    try {
+      const r = await fetch(
+        `https://www.thesportsdb.com/api/v1/json/123/eventsday.php?d=${encodeURIComponent(isoDate)}&s=Soccer`,
+        { headers: { Accept: 'application/json', 'User-Agent': 'CorrectSofa/1.0' }, signal: AbortSignal.timeout(3500) }
+      );
+      if (!r.ok) return [];
+      const j = (await r.json()) as { events?: Record<string, any>[] | null };
+      const list = (Array.isArray(j?.events) ? j.events : [])
+        .map(normalizeServerSportsDbEvent)
+        .filter((x): x is NonNullable<typeof x> => Boolean(x));
+      tsdbDailyCache.set(isoDate, { expiresAt: Date.now() + 90_000, data: list });
+      return list;
+    } catch {
+      return [];
+    }
+  }
+
+  async function enrichMatchesMissingLogos(matches: Array<Record<string, any>>, immediateCap = 45, waitMs = 1350) {
+    const missingNames = new Set<string>();
+    for (const m of matches) {
+      if (!m.home?.logo && m.home?.name && m.home.name !== 'TBD') {
+        const cached = externalLogoCache.get(String(m.home.name).trim().toLowerCase());
+        if (cached && cached.expiresAt > Date.now() && cached.logo) m.home.logo = cached.logo;
+        else missingNames.add(String(m.home.name));
+      }
+      if (!m.away?.logo && m.away?.name && m.away.name !== 'TBD') {
+        const cached = externalLogoCache.get(String(m.away.name).trim().toLowerCase());
+        if (cached && cached.expiresAt > Date.now() && cached.logo) m.away.logo = cached.logo;
+        else missingNames.add(String(m.away.name));
+      }
+    }
+
+    if (missingNames.size > 0) {
+      const allMissing = Array.from(missingNames);
+      const immediate = allMissing.slice(0, immediateCap);
+      await Promise.race([
+        (async () => {
+          for (let i = 0; i < immediate.length; i += 12) {
+            await Promise.allSettled(immediate.slice(i, i + 12).map((nm) => resolveExternalTeamLogo(nm)));
+          }
+        })(),
+        new Promise((r) => setTimeout(r, waitMs)),
+      ]);
+
+      for (const m of matches) {
+        if (!m.home?.logo && m.home?.name) {
+          const cachedLogo = externalLogoCache.get(String(m.home.name).trim().toLowerCase())?.logo;
+          if (cachedLogo) m.home.logo = cachedLogo;
+        }
+        if (!m.away?.logo && m.away?.name) {
+          const cachedLogo = externalLogoCache.get(String(m.away.name).trim().toLowerCase())?.logo;
+          if (cachedLogo) m.away.logo = cachedLogo;
+        }
+      }
+
+      // Continue filling any overflow names asynchronously for subsequent refreshes
+      const overflow = allMissing.slice(immediateCap, immediateCap + 60);
+      if (overflow.length > 0) {
+        void Promise.allSettled(overflow.map((nm) => resolveExternalTeamLogo(nm)));
+      }
+    }
+  }
+
   app.get('/api/matches', async (req: Request, res: Response) => {
     try {
       res.setHeader('Cache-Control', 'no-store, no-cache, must-revalidate');
@@ -850,6 +1112,15 @@ async function startServer() {
         `https://site.api.espn.com/apis/site/v2/sports/soccer/${encodeURIComponent(leagueTarget)}/scoreboard?dates=${rawDate}&limit=500`,
         `https://site.web.api.espn.com/apis/site/v2/sports/soccer/${encodeURIComponent(leagueTarget)}/scoreboard?dates=${rawDate}&limit=500`,
       ];
+
+      const tsdbPromise =
+        leagueTarget === 'all'
+          ? Promise.race([
+              fetchSportsDbDailyMatches(compactToIsoServer(rawDate)),
+              new Promise<[]>((r) => setTimeout(() => r([]), 1600)),
+            ])
+          : Promise.resolve([]);
+
       let response: globalThis.Response | null = null;
       for (const u of urls) {
         try {
@@ -867,7 +1138,21 @@ async function startServer() {
         }
       }
 
+      const tsdbExtras: Record<string, any>[] = await tsdbPromise;
+
       if (!response || !response.ok) {
+        if (tsdbExtras.length > 0) {
+          await enrichMatchesMissingLogos(tsdbExtras, 40, 1200);
+          res.json({
+            date: rawDate,
+            league: leagueTarget,
+            updatedAt: new Date().toISOString(),
+            total: tsdbExtras.length,
+            liveCount: tsdbExtras.filter((m) => m && m.state === 'in').length,
+            matches: tsdbExtras,
+          });
+          return;
+        }
         if (hit) {
           res.json(hit.data);
           return;
@@ -889,13 +1174,28 @@ async function startServer() {
         });
       }
 
-      let matches = rawEvents.map(normalizeEvent).filter((m) => m.id);
+      let matches: Array<Record<string, any>> = rawEvents.map(normalizeEvent).filter((m) => m.id);
+
+      // Merge additional global country matches from TheSportsDB that ESPN did not list
+      if (leagueTarget === 'all' && tsdbExtras.length > 0) {
+        const existingKeys = new Set(
+          matches.map((m) => buildMatchDedupeKey(String(m.home?.name || ''), String(m.away?.name || ''), String(m.date || '')))
+        );
+        for (const extra of tsdbExtras) {
+          if (!extra) continue;
+          const k = buildMatchDedupeKey(extra.home.name, extra.away.name, extra.date);
+          if (!existingKeys.has(k)) {
+            existingKeys.add(k);
+            matches.push(extra);
+          }
+        }
+      }
 
       // Fast non-blocking overdue fixture reconciliation (apply cached patches in 0ms, refresh in background)
       if (isToday) {
         const nowMs = Date.now();
         const overdue = matches
-          .filter((m) => m.state === 'pre' && nowMs - new Date(m.date).getTime() >= 2 * 60_000)
+          .filter((m) => /^\d{5,14}$/.test(String(m.id)) && m.state === 'pre' && nowMs - new Date(m.date).getTime() >= 2 * 60_000)
           .slice(0, 10);
 
         const toReconcile: typeof overdue = [];
@@ -1015,32 +1315,10 @@ async function startServer() {
         }
       }
 
-      // Enrich matches missing ESPN logos via cached TheSportsDB badge lookup (fast, non-blocking cap)
-      const missingNames = new Set<string>();
-      for (const m of matches) {
-        if (!m.home.logo && m.home.name && m.home.name !== 'TBD') missingNames.add(m.home.name);
-        if (!m.away.logo && m.away.name && m.away.name !== 'TBD') missingNames.add(m.away.name);
-      }
-      if (missingNames.size > 0) {
-        const toResolve = Array.from(missingNames).slice(0, 14);
-        await Promise.race([
-          Promise.all(toResolve.map((nm) => resolveExternalTeamLogo(nm))),
-          new Promise((r) => setTimeout(r, 950)),
-        ]);
-        for (const m of matches) {
-          if (!m.home.logo) {
-            const cachedLogo = externalLogoCache.get(m.home.name.trim().toLowerCase())?.logo;
-            if (cachedLogo) m.home.logo = cachedLogo;
-          }
-          if (!m.away.logo) {
-            const cachedLogo = externalLogoCache.get(m.away.name.trim().toLowerCase())?.logo;
-            if (cachedLogo) m.away.logo = cachedLogo;
-          }
-        }
-      }
+      // Enrich matches missing ESPN logos via cached TheSportsDB + ESPN badge lookup
+      await enrichMatchesMissingLogos(matches, 50, 1300);
 
       matches.sort((a, b) => {
-        // Live first, then scheduled, then finished, then kickoff time
         const rank = (s: string) => (s === 'in' ? 0 : s === 'pre' ? 1 : 2);
         if (rank(a.state) !== rank(b.state)) return rank(a.state) - rank(b.state);
         return new Date(a.date).getTime() - new Date(b.date).getTime();
@@ -1077,6 +1355,22 @@ async function startServer() {
     try {
       res.setHeader('Cache-Control', 'no-store, no-cache, must-revalidate');
       const eventId = String(req.params.eventId || '');
+      if (/^(tsdb|gsearch)-[a-zA-Z0-9_-]{3,80}$/.test(eventId)) {
+        res.json({
+          matchId: eventId,
+          leagueName: 'Global Football',
+          leagueSlug: 'all',
+          homeFormation: '',
+          awayFormation: '',
+          stats: [],
+          homeLineup: [],
+          awayLineup: [],
+          incidents: [],
+          h2hNotes: [],
+          lastFiveGames: [],
+        });
+        return;
+      }
       if (!/^\d{5,14}$/.test(eventId)) {
         res.status(400).json({ error: 'Invalid match ID' });
         return;
@@ -1950,7 +2244,7 @@ async function startServer() {
   app.post('/api/matches/:eventId/consensus', async (req: Request, res: Response) => {
     try {
       const eventId = String(req.params.eventId || '');
-      if (!/^[a-zA-Z0-9_-]{3,24}$/.test(eventId)) {
+      if (!/^[a-zA-Z0-9_-]{3,80}$/.test(eventId)) {
         res.status(400).json({ error: 'Invalid match ID' });
         return;
       }
@@ -2393,7 +2687,7 @@ async function startServer() {
 
   app.post('/api/matches/:eventId/ai-analysis', async (req: Request, res: Response) => {
     try {
-      const eventId = String(req.params.eventId || '').replace(/[^a-zA-Z0-9_-]/g, '').slice(0, 40);
+      const eventId = String(req.params.eventId || '').replace(/[^a-zA-Z0-9_-]/g, '').slice(0, 80);
       const homeName = String(req.body?.homeName || 'Home').slice(0, 80);
       const awayName = String(req.body?.awayName || 'Away').slice(0, 80);
       const leagueName = String(req.body?.leagueName || 'Football').slice(0, 80);
@@ -2796,6 +3090,317 @@ Keep playerProps between 0 and 6 entries, strictly real CURRENT uninjured player
     } catch (err) {
       console.error('Full AI analysis error:', err instanceof Error ? err.message : 'unknown');
       res.status(500).json({ error: 'Could not run AI analysis right now.' });
+    }
+  });
+
+  const matchSearchCache = new Map<string, CacheEntry<{ matches: Array<Record<string, any>>; googleGrounded: boolean }>>();
+
+  function expandQueryAliases(raw: string): string[] {
+    const clean = raw
+      .toLowerCase()
+      .replace(/\b(last|past|previous|ago|days?|yesterday|today|tomorrow|live|score|scores|match|matches|vs|v)\b/gi, ' ')
+      .replace(/\b\d+\b/g, ' ')
+      .replace(/\s+/g, ' ')
+      .trim();
+    const expanded = clean
+      .replace(/\bpsg\b/g, 'paris saint-germain')
+      .replace(/\bman u\b|\bman utd\b/g, 'manchester united')
+      .replace(/\bman city\b/g, 'manchester city')
+      .replace(/\bbarca\b/g, 'barcelona')
+      .replace(/\binter\b/g, 'internazionale');
+    const tokens = expanded.split(/\s+/).filter((t) => t.length >= 2);
+    return Array.from(new Set(tokens));
+  }
+
+  function matchMatchesTokens(m: Record<string, any>, rawQ: string, tokens: string[]): boolean {
+    const hay = `${m.home?.name || ''} ${m.home?.shortName || ''} ${m.home?.abbreviation || ''} ${m.away?.name || ''} ${m.away?.shortName || ''} ${m.away?.abbreviation || ''} ${m.leagueName || ''} ${m.country || ''}`
+      .toLowerCase()
+      .normalize('NFD')
+      .replace(/[\u0300-\u036f]/g, '')
+      .replace(/\bmanchester united\b/g, 'manchester united man u man utd')
+      .replace(/\bmanchester city\b/g, 'manchester city man city')
+      .replace(/\bparis saint-germain\b|\bparis sg\b/g, 'paris saint-germain paris sg psg');
+    const qClean = rawQ.toLowerCase().trim();
+    if (hay.includes(qClean)) return true;
+    const vsParts = qClean
+      .replace(/\b(last|past|previous|ago|days?|yesterday|today|tomorrow|live|score|scores|match|matches)\b/gi, ' ')
+      .replace(/\b\d+\b/g, ' ')
+      .split(/\s+(?:vs|v)\s+/i)
+      .map((s) => expandQueryAliases(s))
+      .filter((arr) => arr.length > 0);
+    if (vsParts.length >= 2) {
+      const sideA = vsParts[0].every((t) => hay.includes(t));
+      const sideB = vsParts[1].every((t) => hay.includes(t));
+      return sideA && sideB;
+    }
+    if (tokens.length === 0) return false;
+    return tokens.every((t) => hay.includes(t));
+  }
+
+  app.get('/api/matches/search', async (req: Request, res: Response) => {
+    try {
+      res.setHeader('Cache-Control', 'no-store, no-cache, must-revalidate');
+      const rawQ = typeof req.query.q === 'string' ? req.query.q.trim() : '';
+      if (rawQ.length < 2 || rawQ.length > 100) {
+        res.json({ matches: [], googleGrounded: false });
+        return;
+      }
+
+      const cacheKey = rawQ.toLowerCase();
+      const cached = matchSearchCache.get(cacheKey);
+      if (cached && Date.now() < cached.expiresAt) {
+        res.json(cached.data);
+        return;
+      }
+
+      const tokens = expandQueryAliases(rawQ);
+      const vsSplit = rawQ
+        .replace(/\b(last|past|previous|ago|days?|yesterday|today|tomorrow|live|score|scores|match|matches)\b/gi, ' ')
+        .replace(/\b\d+\b/g, ' ')
+        .split(/\s+(?:vs|v)\s+/i)
+        .map((s) => s.trim())
+        .filter(Boolean);
+
+      // 1) Multi-date ESPN scoreboard sweep (-3 days .. +2 days)
+      const espnSweepPromise = (async () => {
+        const offsets = [0, -1, -2, -3, 1, 2];
+        const results = await Promise.allSettled(
+          offsets.map(async (off) => {
+            const dc = compactDateWithOffset(off);
+            const sbHit = scoreboardCache.get(`all:${dc}`);
+            if (sbHit && Date.now() < sbHit.expiresAt + 120_000) {
+              const d = sbHit.data as { matches?: Array<Record<string, any>> } | null;
+              if (Array.isArray(d?.matches)) return d.matches;
+            }
+            const r = await fetch(
+              `https://site.api.espn.com/apis/site/v2/sports/soccer/all/scoreboard?dates=${dc}&limit=500`,
+              { headers: { Accept: 'application/json', 'User-Agent': 'CorrectSofa/1.0' }, signal: AbortSignal.timeout(4500) }
+            );
+            if (!r.ok) return [];
+            const j = (await r.json()) as { events?: Record<string, any>[] };
+            return (Array.isArray(j.events) ? j.events : []).map(normalizeEvent).filter((m) => m.id);
+          })
+        );
+        const found: Array<Record<string, any>> = [];
+        for (const r of results) {
+          if (r.status !== 'fulfilled') continue;
+          for (const m of r.value) {
+            if (matchMatchesTokens(m, rawQ, tokens)) found.push(m);
+          }
+        }
+        return found;
+      })();
+
+      // 2) TheSportsDB global event search & recent/today daily events
+      const tsdbSearchPromise = (async () => {
+        const out: Array<Record<string, any>> = [];
+        const queries: string[] = [];
+        if (vsSplit.length >= 2) {
+          const normTeam = (s: string) =>
+            s
+              .replace(/\bpsg\b/gi, 'Paris SG')
+              .replace(/\bman u\b|\bman utd\b/gi, 'Manchester United')
+              .replace(/\bman city\b/gi, 'Manchester City')
+              .trim();
+          queries.push(`${normTeam(vsSplit[0])}_vs_${normTeam(vsSplit[1])}`);
+          queries.push(`${normTeam(vsSplit[1])}_vs_${normTeam(vsSplit[0])}`);
+        } else if (tokens.length > 0) {
+          queries.push(tokens.slice(0, 3).join('_'));
+        }
+
+        const [evRes, day0, dayM1, dayM2] = await Promise.allSettled([
+          Promise.all(
+            queries.slice(0, 2).map(async (eq) => {
+              const r = await fetch(
+                `https://www.thesportsdb.com/api/v1/json/123/searchevents.php?e=${encodeURIComponent(eq)}`,
+                { headers: { Accept: 'application/json', 'User-Agent': 'CorrectSofa/1.0' }, signal: AbortSignal.timeout(3500) }
+              );
+              if (!r.ok) return [];
+              const j = (await r.json()) as { event?: Record<string, any>[] | null };
+              return (Array.isArray(j?.event) ? j.event : [])
+                .map(normalizeServerSportsDbEvent)
+                .filter((x): x is NonNullable<typeof x> => Boolean(x));
+            })
+          ),
+          fetchSportsDbDailyMatches(compactToIsoServer(compactDateWithOffset(0))),
+          fetchSportsDbDailyMatches(compactToIsoServer(compactDateWithOffset(-1))),
+          fetchSportsDbDailyMatches(compactToIsoServer(compactDateWithOffset(-2))),
+        ]);
+
+        if (evRes.status === 'fulfilled') {
+          for (const arr of evRes.value) {
+            for (const m of arr) {
+              if (matchMatchesTokens(m, rawQ, tokens)) out.push(m);
+            }
+          }
+        }
+        for (const dayRes of [day0, dayM1, dayM2]) {
+          if (dayRes.status !== 'fulfilled') continue;
+          for (const m of dayRes.value) {
+            if (m && matchMatchesTokens(m, rawQ, tokens)) out.push(m);
+          }
+        }
+        return out;
+      })();
+
+      // 3) Google Search Grounding via Gemini Interactions API (covers EVERY live, past & country league match on Google)
+      const googleMatchSearchPromise = (async () => {
+        if (!geminiAi || Date.now() < geminiCooldownUntil) return { items: [] as Array<Record<string, any>>, grounded: false };
+        try {
+          const todayIso = new Date().toISOString().slice(0, 10);
+          const interaction = await Promise.race([
+            geminiAi.interactions.create({
+              model: 'gemini-helium',
+              input: `Today is ${todayIso}. Use Google Search to find real football (soccer) matches matching the search query: "${rawQ}".
+Include:
+1) Any LIVE match happening right now (with exact current score, whether it is 1st Half (period 1) or 2nd Half (period 2) or HT, and exact minute clock like "34'" or "68'" or "HT"),
+2) The most recent / last played match (for example if user searches "PSG vs Liverpool last 2 days", return their real match with exact final score and date),
+3) Upcoming scheduled fixtures, including smaller country leagues worldwide (e.g. matches seen on SportyBet).
+Return ONLY raw valid JSON (no markdown fences) in this exact format:
+{"matches":[{"homeName":"Paris Saint-Germain","awayName":"Liverpool","homeScore":2,"awayScore":1,"firstHalfHome":1,"firstHalfAway":0,"state":"post","period":2,"clock":"FT","dateIso":"2026-12-21T20:00:00Z","leagueName":"UEFA Champions League","country":"Europe"}]}
+Use state "in" for live matches, "post" for finished matches, "pre" for upcoming. Use period 1 for 1st Half, 2 for 2nd Half/FT, 0 for pre-match. If no real match exists on Google Search, return {"matches":[]}. NEVER invent scores.`,
+              tools: [{ type: 'google_search' }],
+              generation_config: { thinking_level: 'low' },
+              store: false,
+            }),
+            new Promise<null>((r) => setTimeout(() => r(null), 6500)),
+          ]);
+          if (!interaction) return { items: [], grounded: false };
+
+          let fullText = '';
+          for (const step of interaction.steps ?? []) {
+            if (step.type === 'model_output') {
+              for (const b of step.content ?? []) {
+                if (b.type === 'text') fullText += `${String(b.text || '')}\n`;
+              }
+            }
+          }
+          const jsonMatch = fullText.match(/\{[\s\S]*\}/);
+          if (!jsonMatch) return { items: [], grounded: true };
+          const parsed = JSON.parse(jsonMatch[0]) as { matches?: Array<Record<string, any>> };
+          const rawList = Array.isArray(parsed?.matches) ? parsed.matches : [];
+          const out: Array<Record<string, any>> = [];
+          for (const item of rawList.slice(0, 10)) {
+            const hName = String(item?.homeName || '').trim();
+            const aName = String(item?.awayName || '').trim();
+            if (!hName || !aName) continue;
+            const rawState = String(item?.state || 'pre').toLowerCase();
+            const state: 'pre' | 'in' | 'post' =
+              rawState === 'in' ? 'in' : rawState === 'post' ? 'post' : 'pre';
+            const dateIso = typeof item?.dateIso === 'string' && item.dateIso.length >= 10
+              ? item.dateIso
+              : new Date().toISOString();
+            const dayCompact = dateIso.slice(0, 10).replace(/-/g, '');
+            const slug = (s: string) => s.toLowerCase().replace(/[^a-z0-9]/g, '').slice(0, 14) || 'team';
+            const id = `gsearch-${slug(hName)}-${slug(aName)}-${dayCompact}`;
+            const clockStr = String(item?.clock || (state === 'in' ? 'LIVE' : state === 'post' ? 'FT' : 'Scheduled'));
+            const periodNum = Number.isFinite(Number(item?.period)) ? Number(item.period) : state === 'in' ? 1 : state === 'post' ? 2 : 0;
+            const fhH = typeof item?.firstHalfHome === 'number' ? item.firstHalfHome : null;
+            const fhA = typeof item?.firstHalfAway === 'number' ? item.firstHalfAway : null;
+
+            out.push({
+              id,
+              date: dateIso,
+              name: `${hName} vs ${aName}`,
+              shortName: `${makeTeamAbbr(hName)} vs ${makeTeamAbbr(aName)}`,
+              leagueId: 'google',
+              leagueSlug: 'all',
+              leagueName: String(item?.leagueName || 'Global Football'),
+              country: String(item?.country || 'World'),
+              roundName: '',
+              state,
+              statusName: state === 'in' ? 'STATUS_IN_PROGRESS' : state === 'post' ? 'STATUS_FINAL' : 'STATUS_SCHEDULED',
+              statusDetail: state === 'in' ? clockStr : state === 'post' ? 'Final' : 'Scheduled',
+              shortDetail: state === 'in' ? clockStr : state === 'post' ? 'FT' : 'Scheduled',
+              displayClock: state === 'in' ? clockStr : '',
+              period: periodNum,
+              venue: '',
+              broadcast: 'Google Search',
+              home: {
+                id: `gs-${slug(hName)}`,
+                name: hName,
+                shortName: hName,
+                abbreviation: makeTeamAbbr(hName),
+                logo: '',
+                color: '#2563EB',
+                score: Number.isFinite(Number(item?.homeScore)) ? Number(item.homeScore) : 0,
+                form: '',
+                record: '',
+                firstHalfScore: fhH,
+                varActive: false,
+                scoreCorrected: false,
+              },
+              away: {
+                id: `gs-${slug(aName)}`,
+                name: aName,
+                shortName: aName,
+                abbreviation: makeTeamAbbr(aName),
+                logo: '',
+                color: '#3B82F6',
+                score: Number.isFinite(Number(item?.awayScore)) ? Number(item.awayScore) : 0,
+                form: '',
+                record: '',
+                firstHalfScore: fhA,
+                varActive: false,
+                scoreCorrected: false,
+              },
+              odds: null,
+              incidents: [],
+            });
+          }
+          return { items: out, grounded: true };
+        } catch (err: any) {
+          if (err?.status === 429 || String(err?.message || '').includes('429')) {
+            geminiCooldownUntil = Date.now() + 90_000;
+          }
+          return { items: [], grounded: false };
+        }
+      })();
+
+      const [espnHits, tsdbHits, googleHits] = await Promise.all([
+        espnSweepPromise,
+        tsdbSearchPromise,
+        googleMatchSearchPromise,
+      ]);
+
+      // Deduplicate keeping highest-priority source (ESPN > TheSportsDB > Google Grounding)
+      const mergedMap = new Map<string, Record<string, any>>();
+      for (const m of [...espnHits, ...tsdbHits, ...googleHits.items]) {
+        if (!m) continue;
+        const k = buildMatchDedupeKey(String(m.home?.name || ''), String(m.away?.name || ''), String(m.date || ''));
+        if (!mergedMap.has(k)) {
+          mergedMap.set(k, m);
+        } else {
+          // If existing isn't live but incoming IS live, upgrade
+          const curr = mergedMap.get(k)!;
+          if (curr.state !== 'in' && m.state === 'in') {
+            mergedMap.set(k, m);
+          }
+        }
+      }
+
+      const matches = Array.from(mergedMap.values());
+      await enrichMatchesMissingLogos(matches, 36, 1500);
+
+      matches.sort((a, b) => {
+        const rank = (s: string) => (s === 'in' ? 0 : s === 'pre' ? 1 : 2);
+        if (rank(a.state) !== rank(b.state)) return rank(a.state) - rank(b.state);
+        if (a.state === 'post') {
+          // Most recent last-played match first
+          return new Date(b.date).getTime() - new Date(a.date).getTime();
+        }
+        return new Date(a.date).getTime() - new Date(b.date).getTime();
+      });
+
+      const payload = {
+        matches: matches.slice(0, 35),
+        googleGrounded: googleHits.grounded,
+      };
+      matchSearchCache.set(cacheKey, { expiresAt: Date.now() + 45_000, data: payload });
+      res.json(payload);
+    } catch (err) {
+      console.error('Universal match search error:', err instanceof Error ? err.message : 'unknown');
+      res.json({ matches: [], googleGrounded: false });
     }
   });
 
@@ -3253,7 +3858,7 @@ Keep playerProps between 0 and 6 entries, strictly real CURRENT uninjured player
 
   app.post('/api/slips', requireAuth, (req: AuthedRequest, res: Response) => {
     const body = req.body || {};
-    const matchId = typeof body.matchId === 'string' && /^[a-zA-Z0-9_-]{1,36}$/.test(body.matchId) ? body.matchId : '';
+    const matchId = typeof body.matchId === 'string' && /^[a-zA-Z0-9_-]{1,80}$/.test(body.matchId) ? body.matchId : '';
     const matchLabel = typeof body.matchLabel === 'string' ? body.matchLabel.trim().slice(0, 120) : '';
     const leagueName = typeof body.leagueName === 'string' ? body.leagueName.trim().slice(0, 80) : '';
     const matchDate = typeof body.matchDate === 'string' ? body.matchDate.trim().slice(0, 40) : '';
@@ -3313,7 +3918,7 @@ Keep playerProps between 0 and 6 entries, strictly real CURRENT uninjured player
   });
 
   app.post('/api/favorites', requireAuth, (req: AuthedRequest, res: Response) => {
-    const matchId = typeof req.body?.matchId === 'string' && /^[a-zA-Z0-9_-]{1,36}$/.test(req.body.matchId) ? req.body.matchId : '';
+    const matchId = typeof req.body?.matchId === 'string' && /^[a-zA-Z0-9_-]{1,80}$/.test(req.body.matchId) ? req.body.matchId : '';
     if (!matchId) {
       res.status(400).json({ error: 'Invalid match ID' });
       return;
