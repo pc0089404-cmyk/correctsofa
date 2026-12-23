@@ -511,7 +511,24 @@ function getTodayCompact(): string {
 
 async function startServer() {
   const app = express();
+  const APP_BUILD_ID = String(Date.now());
   app.use(express.json({ limit: '100kb' }));
+
+  // Force fresh HTML on every phone/WebView open so updates reach users immediately
+  app.use((req, res, next) => {
+    const accept = req.headers.accept || '';
+    if (req.method === 'GET' && !req.path.startsWith('/api/') && (req.path === '/' || req.path.endsWith('.html') || accept.includes('text/html'))) {
+      res.setHeader('Cache-Control', 'no-store, no-cache, must-revalidate');
+      res.setHeader('Pragma', 'no-cache');
+      res.setHeader('Expires', '0');
+    }
+    next();
+  });
+
+  app.get('/api/version', (_req, res) => {
+    res.setHeader('Cache-Control', 'no-store, no-cache, must-revalidate');
+    res.json({ buildId: APP_BUILD_ID });
+  });
   app.use(express.urlencoded({ extended: false, limit: '100kb' }));
   app.use(express.text({ type: 'text/plain', limit: '100kb' }));
 
@@ -3205,8 +3222,21 @@ export class ErrorOverlay extends HTMLElement {}
     const distDir = path.resolve(__dirname, '..', 'dist');
     const fallbackDist = path.resolve(__dirname, 'dist');
     const staticRoot = fs.existsSync(distDir) ? distDir : fallbackDist;
-    app.use(express.static(staticRoot));
+    app.use(
+      express.static(staticRoot, {
+        setHeaders: (res, filePath) => {
+          if (filePath.endsWith('.html')) {
+            res.setHeader('Cache-Control', 'no-store, no-cache, must-revalidate');
+            res.setHeader('Pragma', 'no-cache');
+            res.setHeader('Expires', '0');
+          }
+        },
+      })
+    );
     app.get('*', (_req, res) => {
+      res.setHeader('Cache-Control', 'no-store, no-cache, must-revalidate');
+      res.setHeader('Pragma', 'no-cache');
+      res.setHeader('Expires', '0');
       res.sendFile(path.join(staticRoot, 'index.html'));
     });
   }

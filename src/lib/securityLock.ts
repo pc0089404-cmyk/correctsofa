@@ -23,9 +23,12 @@ export interface LockAttemptsState {
 }
 
 export interface DeviceBiometricSupport {
+  webAuthnSupported: boolean;
   platformAuthenticatorAvailable: boolean;
+  inIframe: boolean;
   isLikelyFaceDevice: boolean;
   isLikelyFingerprintDevice: boolean;
+  hint: string;
 }
 
 function randomSaltHex(): string {
@@ -86,7 +89,11 @@ export function clearSecurityConfig(): void {
 
 export function hasAnySecurityLock(cfg?: SecurityLockConfig): boolean {
   const c = cfg || loadSecurityConfig();
-  return Boolean(c.pinHash || c.passwordHash || c.fingerprintMode || c.faceMode);
+  const hasRealFingerprint = c.fingerprintMode === 'device' && Boolean(c.fingerprintCredentialId);
+  const hasRealFace =
+    (c.faceMode === 'device' && Boolean(c.faceCredentialId)) ||
+    (c.faceMode === 'inapp' && Boolean(c.faceTemplate && c.faceTemplate.length > 0));
+  return Boolean(c.pinHash || c.passwordHash || hasRealFingerprint || hasRealFace);
 }
 
 export function loadAttemptsState(): LockAttemptsState {
@@ -149,12 +156,24 @@ export function triggerSuccessVibration(): void {
 
 export async function detectDeviceBiometrics(): Promise<DeviceBiometricSupport> {
   const ua = typeof navigator !== 'undefined' ? navigator.userAgent : '';
-  const isIOS = /iPhone|iPad|iPod/i.test(ua);
   const isAndroid = /Android/i.test(ua);
-  let platformAuthenticatorAvailable = false;
-
+  const isIOS = /iPhone|iPad|iPod/i.test(ua);
+  let inIframe = false;
   try {
-    if (typeof window !== 'undefined' && 'PublicKeyCredential' in window) {
+    inIframe = typeof window !== 'undefined' && window.self !== window.top;
+  } catch {
+    inIframe = true;
+  }
+
+  const webAuthnSupported =
+    typeof window !== 'undefined' &&
+    typeof window.PublicKeyCredential !== 'undefined' &&
+    typeof navigator !== 'undefined' &&
+    Boolean(navigator.credentials && navigator.credentials.create);
+
+  let platformAuthenticatorAvailable = false;
+  try {
+    if (webAuthnSupported) {
       platformAuthenticatorAvailable =
         await window.PublicKeyCredential.isUserVerifyingPlatformAuthenticatorAvailable();
     }
@@ -162,10 +181,27 @@ export async function detectDeviceBiometrics(): Promise<DeviceBiometricSupport> 
     platformAuthenticatorAvailable = false;
   }
 
+  let hint = '';
+  if (inIframe) {
+    hint = 'Preview window blocks built-in Face ID/Fingerprint. Open in your phone browser for your real phone sensor, or use PIN, Password, or Face ID.';
+  } else if (!platformAuthenticatorAvailable) {
+    hint = isAndroid
+      ? 'This browser/WebView did not expose built-in Face/Fingerprint unlock. Open directly in Chrome over HTTPS to use your real phone sensor, or use PIN/Password.'
+      : isIOS
+        ? 'Native Face ID/Touch ID is unavailable in this view. Open directly in Safari over HTTPS to use your real phone sensor, or use PIN/Password.'
+        : 'Built-in phone biometrics were not detected here. Use a 4-digit PIN or Password for real protection.';
+  } else {
+    hint = 'Phone biometrics supported! Tap Face ID or Fingerprint to use your phone’s real built-in sensor.';
+  }
+
+  // Android phones can have Face ID/Unlock too — never restrict Face ID to iOS only!
   return {
+    webAuthnSupported,
     platformAuthenticatorAvailable,
-    isLikelyFaceDevice: platformAuthenticatorAvailable && (isIOS || /Windows|Macintosh/i.test(ua)),
-    isLikelyFingerprintDevice: platformAuthenticatorAvailable && (isAndroid || /Macintosh|Windows/i.test(ua)),
+    inIframe,
+    isLikelyFaceDevice: platformAuthenticatorAvailable,
+    isLikelyFingerprintDevice: platformAuthenticatorAvailable,
+    hint,
   };
 }
 
@@ -197,7 +233,7 @@ export async function enrollDeviceWebAuthn(label: 'Fingerprint' | 'Face ID'): Pr
       rp: { name: 'CorrectSofa App Lock' },
       user: {
         id: userId,
-        name: `correctsofa-${label.toLowerCase().replace(/\s+/g, '-')}`,
+        name: `correctsofa-${label.toLowerCase().replace(/\s+/g, '-')}-${Date.now()}`,
         displayName: `CorrectSofa ${label}`,
       },
       pubKeyCredParams: [
@@ -227,7 +263,6 @@ export async function verifyDeviceWebAuthn(credentialIdB64: string): Promise<boo
         {
           id: base64UrlToBuffer(credentialIdB64),
           type: 'public-key',
-          transports: ['internal'],
         },
       ],
       userVerification: 'required',
@@ -248,7 +283,6 @@ export function captureLocalFaceTemplate(video: HTMLVideoElement): number[] | nu
     const ctx = canvas.getContext('2d');
     if (!ctx || !video.videoWidth || !video.videoHeight) return null;
 
-    // Crop center square for face area
     const side = Math.min(video.videoWidth, video.videoHeight) * 0.65;
     const sx = (video.videoWidth - side) / 2;
     const sy = (video.videoHeight - side) / 2;
@@ -263,7 +297,6 @@ export function captureLocalFaceTemplate(video: HTMLVideoElement): number[] | nu
       mean += lum;
     }
     mean /= vec.length || 1;
-    // Zero-mean normalize for lighting tolerance
     let normSq = 0;
     const centered = vec.map((v) => {
       const d = v - mean;

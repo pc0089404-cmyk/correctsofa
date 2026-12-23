@@ -134,7 +134,7 @@ function loadTodayMatchesSnapshot(todayCompact: string): MatchItem[] {
       parsed?.date === todayCompact &&
       Array.isArray(parsed.matches) &&
       typeof parsed.savedAt === 'number' &&
-      Date.now() - parsed.savedAt < 30 * 60_000
+      Date.now() - parsed.savedAt < 2 * 60_000
     ) {
       return parsed.matches;
     }
@@ -212,6 +212,59 @@ export default function App() {
     };
     document.addEventListener('visibilitychange', onVisibility);
     return () => document.removeEventListener('visibilitychange', onVisibility);
+  }, []);
+
+  // Auto-update: clear stale browser caches & check /api/version whenever the user opens or returns to the app
+  const appBuildIdRef = useRef<string | null>(null);
+  useEffect(() => {
+    // Remove any old cached service worker / asset caches so updates always arrive immediately
+    if ('caches' in window) {
+      caches.keys().then((keys) => keys.forEach((k) => caches.delete(k))).catch(() => {});
+    }
+
+    let checking = false;
+    const checkAppVersion = async () => {
+      if (checking) return;
+      checking = true;
+      try {
+        const res = await fetch(`/api/version?t=${Date.now()}`, { cache: 'no-store' });
+        if (!res.ok) return;
+        const data = (await res.json()) as { buildId?: string };
+        const remoteId = typeof data?.buildId === 'string' ? data.buildId : null;
+        if (!remoteId) return;
+        if (!appBuildIdRef.current) {
+          appBuildIdRef.current = remoteId;
+        } else if (appBuildIdRef.current !== remoteId) {
+          // Fresh update detected — wipe caches and load newest app instantly
+          if ('caches' in window) {
+            await caches.keys().then((keys) => Promise.all(keys.map((k) => caches.delete(k)))).catch(() => {});
+          }
+          window.location.reload();
+        }
+      } catch {
+        // offline — keep running smoothly
+      } finally {
+        checking = false;
+      }
+    };
+
+    void checkAppVersion();
+    const onReturn = () => {
+      if (document.visibilityState === 'visible') void checkAppVersion();
+    };
+    const onPageShow = () => {
+      void checkAppVersion();
+    };
+    window.addEventListener('focus', onPageShow);
+    window.addEventListener('pageshow', onPageShow);
+    document.addEventListener('visibilitychange', onReturn);
+    const iv = window.setInterval(checkAppVersion, 60_000);
+    return () => {
+      window.removeEventListener('focus', onPageShow);
+      window.removeEventListener('pageshow', onPageShow);
+      document.removeEventListener('visibilitychange', onReturn);
+      window.clearInterval(iv);
+    };
   }, []);
 
   useEffect(() => {
@@ -736,7 +789,7 @@ export default function App() {
     fetchMatches(dateCompact);
   }, [dateCompact, accessStatus, fetchMatches]);
 
-  // Fast 2-second smooth live polling on Today + instant refresh when returning to tab
+  // Fast 2-second smooth live polling on Today + instant refresh whenever returning to app
   useEffect(() => {
     if (accessStatus !== 'granted' || !isViewingToday || activeLeagueView) return;
     const timer = window.setInterval(() => {
@@ -744,15 +797,19 @@ export default function App() {
         fetchMatches(dateCompact, true);
       }
     }, 2_000);
-    const onVisible = () => {
+    const onResume = () => {
       if (document.visibilityState === 'visible') {
         fetchMatches(dateCompact, true);
       }
     };
-    document.addEventListener('visibilitychange', onVisible);
+    document.addEventListener('visibilitychange', onResume);
+    window.addEventListener('focus', onResume);
+    window.addEventListener('pageshow', onResume);
     return () => {
       window.clearInterval(timer);
-      document.removeEventListener('visibilitychange', onVisible);
+      document.removeEventListener('visibilitychange', onResume);
+      window.removeEventListener('focus', onResume);
+      window.removeEventListener('pageshow', onResume);
     };
   }, [accessStatus, isViewingToday, activeLeagueView, dateCompact, fetchMatches]);
 

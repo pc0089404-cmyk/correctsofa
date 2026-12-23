@@ -26,8 +26,8 @@ type SetupFlow =
   | null
   | { type: 'pin' }
   | { type: 'password' }
-  | { type: 'confirm-inapp'; kind: 'fingerprint' | 'face' }
-  | { type: 'enroll-inapp-fingerprint' }
+  | { type: 'fingerprint-unavailable' }
+  | { type: 'confirm-inapp-face' }
   | { type: 'enroll-inapp-face' };
 
 interface SecuritySettingsViewProps {
@@ -46,11 +46,6 @@ export function SecuritySettingsView({ onBack, onConfigChange }: SecuritySetting
   const [secretInput, setSecretInput] = useState('');
   const [confirmInput, setConfirmInput] = useState('');
 
-  // In-app fingerprint hold enrollment
-  const [holding, setHolding] = useState(false);
-  const [scanPct, setScanPct] = useState(0);
-  const holdTimerRef = useRef<number | null>(null);
-
   // In-app camera face enrollment
   const videoRef = useRef<HTMLVideoElement | null>(null);
   const streamRef = useRef<MediaStream | null>(null);
@@ -60,7 +55,6 @@ export function SecuritySettingsView({ onBack, onConfigChange }: SecuritySetting
   useEffect(() => {
     detectDeviceBiometrics().then(setSupport).catch(() => {});
     return () => {
-      if (holdTimerRef.current) window.clearInterval(holdTimerRef.current);
       stopCamera();
     };
   }, []);
@@ -154,15 +148,21 @@ export function SecuritySettingsView({ onBack, onConfigChange }: SecuritySetting
     if (hw.platformAuthenticatorAvailable && hw.isLikelyFingerprintDevice) {
       try {
         const credId = await enrollDeviceWebAuthn('Fingerprint');
-        updateConfig({ ...config, fingerprintMode: 'device', fingerprintCredentialId: credId });
+        updateConfig({
+          ...config,
+          fingerprintMode: 'device',
+          fingerprintCredentialId: credId,
+          fingerprintHoldTargetMs: undefined,
+        });
         triggerSuccessVibration();
         setStatusMsg('Phone Fingerprint enabled!');
         return;
       } catch {
-        // Fallback to asking if user wants in-app fingerprint scanner
+        // Real hardware enrollment cancelled or blocked (e.g. iframe)
       }
     }
-    setFlow({ type: 'confirm-inapp', kind: 'fingerprint' });
+    // Never fake a touchscreen fingerprint scan — explain honestly instead
+    setFlow({ type: 'fingerprint-unavailable' });
   };
 
   const handleFaceTap = async () => {
@@ -178,40 +178,10 @@ export function SecuritySettingsView({ onBack, onConfigChange }: SecuritySetting
         setStatusMsg('Phone Face ID enabled!');
         return;
       } catch {
-        // Fallback to asking if user wants in-app Face ID
+        // Fallback to asking if user wants in-app camera Face ID
       }
     }
-    setFlow({ type: 'confirm-inapp', kind: 'face' });
-  };
-
-  const startFingerprintEnrollment = () => {
-    setErrorMsg('');
-    setHolding(true);
-    setScanPct(0);
-    const start = Date.now();
-    if (holdTimerRef.current) window.clearInterval(holdTimerRef.current);
-    holdTimerRef.current = window.setInterval(() => {
-      const elapsed = Date.now() - start;
-      const pct = Math.min(100, Math.round((elapsed / 2200) * 100));
-      setScanPct(pct);
-      if (elapsed >= 2200) {
-        if (holdTimerRef.current) window.clearInterval(holdTimerRef.current);
-        holdTimerRef.current = null;
-        setHolding(false);
-        triggerSuccessVibration();
-        updateConfig({ ...config, fingerprintMode: 'inapp', fingerprintHoldTargetMs: 1150 });
-        setFlow(null);
-        setStatusMsg('In-app Fingerprint scanner saved! You can now unlock with your finger.');
-      }
-    }, 40);
-  };
-
-  const cancelFingerprintEnrollment = () => {
-    if (!holding) return;
-    if (holdTimerRef.current) window.clearInterval(holdTimerRef.current);
-    holdTimerRef.current = null;
-    setHolding(false);
-    setScanPct(0);
+    setFlow({ type: 'confirm-inapp-face' });
   };
 
   const handleCaptureFace = () => {
@@ -258,6 +228,18 @@ export function SecuritySettingsView({ onBack, onConfigChange }: SecuritySetting
         </div>
       </div>
 
+      {support && !flow && (
+        <div
+          className={`p-3.5 rounded-2xl border text-[12.5px] font-medium leading-snug ${
+            support.platformAuthenticatorAvailable && !support.inIframe
+              ? 'bg-blue-50 dark:bg-[#5C7CFA]/12 border-blue-200 dark:border-[#5C7CFA]/30 text-blue-800 dark:text-[#C5D2FF]'
+              : 'bg-amber-50 dark:bg-[#FDB022]/12 border-amber-200 dark:border-[#FDB022]/30 text-amber-800 dark:text-[#FDE68A]'
+          }`}
+        >
+          {support.hint}
+        </div>
+      )}
+
       {statusMsg && (
         <div className="p-3.5 rounded-2xl bg-emerald-50 dark:bg-[#32D583]/15 border border-emerald-200 dark:border-[#32D583]/35 text-emerald-700 dark:text-[#32D583] text-[13px] font-bold flex items-center gap-2">
           <Check className="w-4 h-4 shrink-0" />
@@ -271,18 +253,76 @@ export function SecuritySettingsView({ onBack, onConfigChange }: SecuritySetting
         </div>
       )}
 
-      {/* Confirm In-App Biometric Fallback */}
-      {flow?.type === 'confirm-inapp' && (
+      {/* Honest Notice: Real Fingerprint Needs Hardware Sensor */}
+      {flow?.type === 'fingerprint-unavailable' && (
         <div className="bg-white dark:bg-[#15171A] border border-blue-200 dark:border-white/[0.08] rounded-3xl p-6 space-y-5 text-center">
           <div className="w-14 h-14 rounded-2xl bg-amber-50 dark:bg-[#FDB022]/15 text-amber-600 dark:text-[#FDB022] mx-auto flex items-center justify-center">
-            {flow.kind === 'fingerprint' ? <Fingerprint className="w-7 h-7" /> : <ScanFace className="w-7 h-7" />}
+            <Fingerprint className="w-7 h-7" />
+          </div>
+          <div className="space-y-2">
+            <h3 className="text-[18px] font-display font-bold text-slate-900 dark:text-white">
+              {support?.inIframe
+                ? 'Phone Fingerprint is blocked in preview'
+                : 'Real Fingerprint needs a phone sensor'}
+            </h3>
+            <p className="text-[13.5px] text-slate-600 dark:text-[#8E94A0] leading-relaxed">
+              {support?.inIframe
+                ? 'A normal screen cannot tell one finger from another — only your phone’s built-in sensor can. Open this app directly in Chrome or Safari to use your real sensor, or set a PIN or Password below.'
+                : 'A normal phone screen in a web app cannot read fingerprint lines, so any finger could unlock an on-screen scanner. For real protection that nobody else can bypass, set a 4-digit PIN, Password, or Face ID instead.'}
+            </p>
+          </div>
+          <div className="grid grid-cols-2 gap-2.5">
+            <button
+              type="button"
+              onClick={() => {
+                setSecretInput('');
+                setConfirmInput('');
+                setErrorMsg('');
+                setFlow({ type: 'pin' });
+              }}
+              className="h-12 rounded-xl bg-blue-600 dark:bg-[#5C7CFA] text-white font-bold text-[13.5px] cursor-pointer"
+            >
+              Set 4-Digit PIN
+            </button>
+            <button
+              type="button"
+              onClick={() => {
+                setSecretInput('');
+                setConfirmInput('');
+                setErrorMsg('');
+                setFlow({ type: 'password' });
+              }}
+              className="h-12 rounded-xl bg-blue-50 dark:bg-white/[0.08] border border-blue-200 dark:border-white/[0.12] text-blue-700 dark:text-white font-bold text-[13.5px] cursor-pointer"
+            >
+              Set Password
+            </button>
+          </div>
+          <button
+            type="button"
+            onClick={() => setFlow(null)}
+            className="w-full h-11 rounded-xl bg-slate-100 dark:bg-white/[0.06] text-slate-700 dark:text-[#C4CBD6] font-semibold text-[13.5px] cursor-pointer"
+          >
+            Go Back
+          </button>
+        </div>
+      )}
+
+      {/* Confirm In-App Camera Face ID Fallback */}
+      {flow?.type === 'confirm-inapp-face' && (
+        <div className="bg-white dark:bg-[#15171A] border border-blue-200 dark:border-white/[0.08] rounded-3xl p-6 space-y-5 text-center">
+          <div className="w-14 h-14 rounded-2xl bg-amber-50 dark:bg-[#FDB022]/15 text-amber-600 dark:text-[#FDB022] mx-auto flex items-center justify-center">
+            <ScanFace className="w-7 h-7" />
           </div>
           <div className="space-y-1.5">
             <h3 className="text-[18px] font-display font-bold text-slate-900 dark:text-white">
-              Your phone does not have built-in {flow.kind === 'fingerprint' ? 'Fingerprint' : 'Face ID'}
+              {support?.inIframe
+                ? 'Phone Face ID is blocked in preview'
+                : 'Phone Face ID not available here'}
             </h3>
             <p className="text-[13.5px] text-slate-600 dark:text-[#8E94A0]">
-              Do you wish to set up an in-app {flow.kind === 'fingerprint' ? 'Fingerprint Scanner' : 'Face ID Scanner'} instead?
+              {support?.inIframe
+                ? 'Open this app directly in Chrome or Safari to use your phone’s real Face ID — or try our basic camera Face ID scanner below. (For strongest lock, also set a PIN or Password.)'
+                : 'Do you wish to set up an in-app camera Face ID scanner? Note: PIN or Password gives stronger protection than browser camera matching.'}
             </p>
           </div>
           <div className="grid grid-cols-2 gap-3">
@@ -295,53 +335,11 @@ export function SecuritySettingsView({ onBack, onConfigChange }: SecuritySetting
             </button>
             <button
               type="button"
-              onClick={() =>
-                setFlow(flow.kind === 'fingerprint' ? { type: 'enroll-inapp-fingerprint' } : { type: 'enroll-inapp-face' })
-              }
+              onClick={() => setFlow({ type: 'enroll-inapp-face' })}
               className="h-12 rounded-xl bg-blue-600 dark:bg-[#5C7CFA] text-white font-bold text-[14px] cursor-pointer"
             >
               Yes, Set Up
             </button>
-          </div>
-        </div>
-      )}
-
-      {/* In-App Fingerprint Enrollment Page */}
-      {flow?.type === 'enroll-inapp-fingerprint' && (
-        <div className="bg-white dark:bg-[#15171A] border border-blue-200 dark:border-white/[0.08] rounded-3xl p-6 text-center space-y-5">
-          <div>
-            <h3 className="text-[18px] font-display font-bold text-slate-900 dark:text-white">
-              Register In-App Fingerprint
-            </h3>
-            <p className="text-[13px] text-slate-600 dark:text-[#8E94A0] mt-1">
-              Keep your finger pressed on the scanner until the animation finishes 100%.
-            </p>
-          </div>
-
-          <div
-            onPointerDown={startFingerprintEnrollment}
-            onPointerUp={cancelFingerprintEnrollment}
-            onPointerCancel={cancelFingerprintEnrollment}
-            onPointerLeave={cancelFingerprintEnrollment}
-            className={`relative w-36 h-36 mx-auto rounded-full border-4 flex items-center justify-center select-none touch-none overflow-hidden cursor-pointer transition-all ${
-              holding
-                ? 'bg-emerald-50 dark:bg-[#32D583]/15 border-emerald-500 scale-105 shadow-[0_0_32px_rgba(16,185,129,0.45)]'
-                : 'bg-blue-50 dark:bg-[#0B0C0E] border-blue-400 dark:border-[#5C7CFA]'
-            }`}
-          >
-            <Fingerprint className={`w-18 h-18 ${holding ? 'text-emerald-500 dark:text-[#32D583]' : 'text-blue-600 dark:text-[#8DA2FF]'}`} />
-            {holding && (
-              <div className="absolute left-3 right-3 h-1 bg-emerald-400 shadow-[0_0_12px_#10b981] rounded-full animate-scan-sweep" />
-            )}
-          </div>
-
-          <div className="max-w-[260px] mx-auto space-y-1.5">
-            <div className="h-2.5 rounded-full bg-blue-100 dark:bg-white/[0.08] overflow-hidden">
-              <div className="h-full bg-emerald-500 dark:bg-[#32D583] transition-all duration-75" style={{ width: `${scanPct}%` }} />
-            </div>
-            <p className="text-[13px] font-bold text-slate-700 dark:text-[#C4CBD6]">
-              {holding ? `Scanning hand… ${scanPct}%` : 'Press & Hold Scanner'}
-            </p>
           </div>
         </div>
       )}
@@ -520,12 +518,20 @@ export function SecuritySettingsView({ onBack, onConfigChange }: SecuritySetting
               </div>
               <div className="min-w-0">
                 <p className="text-[15px] font-bold text-slate-900 dark:text-white">Fingerprint Unlock</p>
-                <p className="text-[12px] text-slate-500 dark:text-[#8E94A0]">
-                  {config.fingerprintMode
-                    ? `Active (${config.fingerprintMode === 'device' ? 'Phone Sensor' : 'In-App Scanner'})`
-                    : support?.isLikelyFingerprintDevice
-                      ? 'Phone sensor detected'
-                      : 'Tap to scan device / set in-app'}
+                <p
+                  className={`text-[12px] ${
+                    config.fingerprintMode === 'inapp'
+                      ? 'text-amber-600 dark:text-[#FDB022] font-semibold'
+                      : 'text-slate-500 dark:text-[#8E94A0]'
+                  }`}
+                >
+                  {config.fingerprintMode === 'device'
+                    ? 'Active · Real Phone Sensor'
+                    : config.fingerprintMode === 'inapp'
+                      ? 'Disabled · Screen cannot verify real fingers (tap trash to remove)'
+                      : support?.isLikelyFingerprintDevice
+                        ? 'Real phone sensor detected'
+                        : 'Requires built-in phone sensor (use PIN/Password if none)'}
                 </p>
               </div>
             </button>
