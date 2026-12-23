@@ -322,6 +322,7 @@ export interface FullAiAnalysisResult {
   modelId: string;
   modelName: string;
   modelStars: number;
+  modelFocus?: string;
   summary: string;
   predictedFullTime: string;
   predictedFirstHalf: string;
@@ -334,5 +335,7 @@ export interface FullAiAnalysisResult {
   googleGrounded?: boolean;
   googleSources?: Array<{ title: string; url: string }>;
   webInsights?: string[];
+  injuryNotes?: string[];
+  realSquadVerified?: boolean;
 }
 

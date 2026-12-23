@@ -61,19 +61,19 @@ export const MatchRow = memo(function MatchRow({
           onSelect();
         }
       }}
-      className={`flex items-center gap-4 px-5 py-4.5 cursor-pointer transition-colors border-b border-white/[0.06] last:border-b-0 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-[#758EFF] ${
-        selected ? 'bg-[#1F232C]' : 'hover:bg-white/[0.035]'
+      className={`flex items-center gap-4 px-5 py-4.5 cursor-pointer transition-colors border-b border-blue-100 dark:border-white/[0.06] last:border-b-0 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-blue-500 dark:focus-visible:ring-[#758EFF] ${
+        selected ? 'bg-blue-50 dark:bg-[#1F232C]' : 'hover:bg-blue-50/60 dark:hover:bg-white/[0.035]'
       }`}
     >
       {/* Left Time / Live Clock column */}
       <div className="w-[70px] shrink-0 flex flex-col items-center justify-center text-center leading-tight">
         {isLive ? (
           <>
-            <span className="inline-flex items-center gap-1.5 text-[13.5px] font-extrabold text-[#F04438] font-mono-num">
-              <span className="w-2 h-2 rounded-full bg-[#F04438] animate-pulse" aria-hidden="true" />
+            <span className="inline-flex items-center gap-1.5 text-[13.5px] font-extrabold text-red-600 dark:text-[#F04438] font-mono-num">
+              <span className="w-2 h-2 rounded-full bg-red-600 dark:bg-[#F04438] animate-pulse" aria-hidden="true" />
               {timeLabel}
             </span>
-            <span className="text-[10.5px] font-bold text-[#F04438]/90 mt-1 tracking-wider">
+            <span className="text-[10.5px] font-bold text-red-600/90 dark:text-[#F04438]/90 mt-1 tracking-wider">
               LIVE
             </span>
           </>
@@ -81,13 +81,13 @@ export const MatchRow = memo(function MatchRow({
           <>
             <span
               className={`text-[13.5px] font-semibold whitespace-nowrap ${
-                isPost ? 'text-[#8E94A0]' : 'text-[#C4CBD6]'
+                isPost ? 'text-slate-500 dark:text-[#8E94A0]' : 'text-blue-900 dark:text-[#C4CBD6]'
               }`}
             >
               {timeLabel}
             </span>
             {isOverdue && (
-              <span className="text-[10px] font-bold text-[#FDB022] mt-1 tracking-wide">
+              <span className="text-[10px] font-bold text-amber-600 dark:text-[#FDB022] mt-1 tracking-wide">
                 Delayed
               </span>
             )}
@@ -96,7 +96,7 @@ export const MatchRow = memo(function MatchRow({
       </div>
 
       {/* Subtle Vertical Hairline */}
-      <div className="w-px h-12 bg-white/[0.09] shrink-0" aria-hidden="true" />
+      <div className="w-px h-12 bg-blue-200 dark:bg-white/[0.09] shrink-0" aria-hidden="true" />
 
       {/* Clean, Spacious Team Crest + Name Rows (NO predicted scores cluttering list!) */}
       <div className="flex-1 min-w-0 space-y-3">
@@ -111,19 +111,19 @@ export const MatchRow = memo(function MatchRow({
           <span
             className={`text-[16px] leading-tight truncate ${
               isPost && match.home.score > match.away.score
-                ? 'font-bold text-white'
-                : 'font-semibold text-[#F1F3F5]'
+                ? 'font-bold text-slate-900 dark:text-white'
+                : 'font-semibold text-slate-800 dark:text-[#F1F3F5]'
             }`}
           >
             {match.home.shortName}
           </span>
           {isLive && match.home.varActive && (
-            <span className="shrink-0 inline-flex items-center px-1.5 py-0.5 rounded bg-[#F59E0B]/20 border border-[#F59E0B]/50 text-[#FDB022] text-[10px] font-extrabold uppercase tracking-wider animate-pulse">
+            <span className="shrink-0 inline-flex items-center px-1.5 py-0.5 rounded bg-amber-500/20 border border-amber-500/50 text-amber-700 dark:text-[#FDB022] text-[10px] font-extrabold uppercase tracking-wider animate-pulse">
               VAR
             </span>
           )}
           {isLive && match.home.scoreCorrected && (
-            <span className="shrink-0 inline-flex items-center px-1.5 py-0.5 rounded bg-[#F04438]/20 border border-[#F04438]/50 text-[#FF8A80] text-[9.5px] font-extrabold uppercase tracking-wide">
+            <span className="shrink-0 inline-flex items-center px-1.5 py-0.5 rounded bg-red-500/20 border border-red-500/50 text-red-700 dark:text-[#FF8A80] text-[9.5px] font-extrabold uppercase tracking-wide">
               Score Correction
             </span>
           )}
@@ -140,19 +140,19 @@ export const MatchRow = memo(function MatchRow({
           <span
             className={`text-[16px] leading-tight truncate ${
               isPost && match.away.score > match.home.score
-                ? 'font-bold text-white'
-                : 'font-semibold text-[#F1F3F5]'
+                ? 'font-bold text-slate-900 dark:text-white'
+                : 'font-semibold text-slate-800 dark:text-[#F1F3F5]'
             }`}
           >
             {match.away.shortName}
           </span>
           {isLive && match.away.varActive && (
-            <span className="shrink-0 inline-flex items-center px-1.5 py-0.5 rounded bg-[#F59E0B]/20 border border-[#F59E0B]/50 text-[#FDB022] text-[10px] font-extrabold uppercase tracking-wider animate-pulse">
+            <span className="shrink-0 inline-flex items-center px-1.5 py-0.5 rounded bg-amber-500/20 border border-amber-500/50 text-amber-700 dark:text-[#FDB022] text-[10px] font-extrabold uppercase tracking-wider animate-pulse">
               VAR
             </span>
           )}
           {isLive && match.away.scoreCorrected && (
-            <span className="shrink-0 inline-flex items-center px-1.5 py-0.5 rounded bg-[#F04438]/20 border border-[#F04438]/50 text-[#FF8A80] text-[9.5px] font-extrabold uppercase tracking-wide">
+            <span className="shrink-0 inline-flex items-center px-1.5 py-0.5 rounded bg-red-500/20 border border-red-500/50 text-red-700 dark:text-[#FF8A80] text-[9.5px] font-extrabold uppercase tracking-wide">
               Score Correction
             </span>
           )}
@@ -164,14 +164,22 @@ export const MatchRow = memo(function MatchRow({
         <div className="w-8 shrink-0 flex flex-col items-end justify-center space-y-3 font-mono-num">
           <span
             className={`text-[18px] font-extrabold leading-tight ${
-              isLive ? 'text-[#F04438]' : match.home.score > match.away.score ? 'text-white' : 'text-[#8E94A0]'
+              isLive
+                ? 'text-red-600 dark:text-[#F04438]'
+                : match.home.score > match.away.score
+                  ? 'text-slate-900 dark:text-white'
+                  : 'text-slate-400 dark:text-[#8E94A0]'
             }`}
           >
             {match.home.score}
           </span>
           <span
             className={`text-[18px] font-extrabold leading-tight ${
-              isLive ? 'text-[#F04438]' : match.away.score > match.home.score ? 'text-white' : 'text-[#8E94A0]'
+              isLive
+                ? 'text-red-600 dark:text-[#F04438]'
+                : match.away.score > match.home.score
+                  ? 'text-slate-900 dark:text-white'
+                  : 'text-slate-400 dark:text-[#8E94A0]'
             }`}
           >
             {match.away.score}
@@ -189,8 +197,8 @@ export const MatchRow = memo(function MatchRow({
         }}
         className={`w-11 h-11 rounded-full inline-flex items-center justify-center shrink-0 border transition-all active:scale-95 cursor-pointer ${
           isSubscribed
-            ? 'bg-[#5C7CFA] border-[#8DA2FF] text-white shadow-[0_0_16px_rgba(92,124,250,0.45)]'
-            : 'bg-transparent border-[#343842] text-[#C4CBD6] hover:border-[#758EFF] hover:text-[#758EFF]'
+            ? 'bg-blue-600 dark:bg-[#5C7CFA] border-blue-500 dark:border-[#8DA2FF] text-white shadow-[0_0_16px_rgba(37,99,235,0.35)] dark:shadow-[0_0_16px_rgba(92,124,250,0.45)]'
+            : 'bg-white dark:bg-transparent border-blue-200 dark:border-[#343842] text-blue-700 dark:text-[#C4CBD6] hover:border-blue-500 dark:hover:border-[#758EFF] hover:text-blue-600 dark:hover:text-[#758EFF]'
         }`}
       >
         {isSubscribed ? (

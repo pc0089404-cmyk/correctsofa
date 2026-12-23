@@ -6,16 +6,43 @@
     --font-display: 'Outfit', sans-serif;
     --font-sans: 'Plus Jakarta Sans', -apple-system, BlinkMacSystemFont, sans-serif;
     --font-mono: 'JetBrains Mono', ui-monospace, SFMono-Regular, monospace;
+
+    /* Light + Blue Theme Tokens */
+    --cs-bg: #EAF2FF;
+    --cs-surface: #FFFFFF;
+    --cs-surface-2: #F3F8FF;
+    --cs-border: #BFDBFE;
+    --cs-text: #0F172A;
+    --cs-text-muted: #475569;
+    --cs-accent: #2563EB;
+    --cs-accent-soft: #DBEAFE;
+  }
+
+  .dark {
+    /* Classic Dark Mode Tokens */
+    --cs-bg: #000000;
+    --cs-surface: #15171A;
+    --cs-surface-2: #0B0C0E;
+    --cs-border: rgba(255, 255, 255, 0.08);
+    --cs-text: #FFFFFF;
+    --cs-text-muted: #8E94A0;
+    --cs-accent: #5C7CFA;
+    --cs-accent-soft: rgba(92, 124, 250, 0.16);
   }
 
   html {
     font-family: var(--font-sans);
     -webkit-font-smoothing: antialiased;
     -moz-osx-font-smoothing: grayscale;
+    background-color: var(--cs-bg);
+    color: var(--cs-text);
+    transition: background-color 0.2s ease, color 0.2s ease;
   }
 
   body {
-    @apply bg-[#F1F3F7] text-[#111827] dark:bg-[#000000] dark:text-[#FFFFFF];
+    background-color: var(--cs-bg);
+    color: var(--cs-text);
+    transition: background-color 0.2s ease, color 0.2s ease;
   }
 
   h1, h2, h3, .font-display {
@@ -52,6 +79,16 @@
   100% { opacity: 0; transform: scale(1.55); }
 }
 
+@keyframes scanSweep {
+  0% { transform: translateY(-48px); opacity: 0.2; }
+  50% { transform: translateY(48px); opacity: 1; }
+  100% { transform: translateY(-48px); opacity: 0.2; }
+}
+
+.animate-scan-sweep {
+  animation: scanSweep 1.35s ease-in-out infinite;
+}
+
 .animate-check-pop {
   animation: checkPop 0.45s cubic-bezier(0.22, 1, 0.36, 1) forwards;
 }
@@ -70,7 +107,6 @@
   font-variant-numeric: tabular-nums;
 }
 
-/* Hide scrollbars cleanly for horizontal pills while keeping scroll usable */
 .no-scrollbar::-webkit-scrollbar {
   display: none;
 }
@@ -79,7 +115,6 @@
   scrollbar-width: none;
 }
 
-/* Subtle custom scrollbars matching Sofascore's clean density */
 ::-webkit-scrollbar {
   width: 6px;
   height: 6px;
@@ -90,10 +125,143 @@
 }
 
 ::-webkit-scrollbar-thumb {
-  background: rgba(148, 163, 184, 0.25);
+  background: rgba(59, 130, 246, 0.28);
   border-radius: 9999px;
 }
 
-::-webkit-scrollbar-thumb:hover {
-  background: rgba(148, 163, 184, 0.42);
+.dark ::-webkit-scrollbar-thumb {
+  background: rgba(148, 163, 184, 0.25);
 }
+
+::-webkit-scrollbar-thumb:hover {
+  background: rgba(59, 130, 246, 0.48);
+}
+
+/* White & Blue Theme — ensures every nested dark-only surface switches cleanly to White & Blue without touching .dark */
+html:not(.dark) {
+  background-color: #F3F7FF;
+  color: #0F172A;
+}
+
+html:not(.dark) .bg-\[\#000000\]:not([data-keep-dark]),
+html:not(.dark) .bg-\[\#050608\]:not([data-keep-dark]) {
+  background-color: #F3F7FF;
+}
+
+html:not(.dark) .bg-\[\#0B0C0E\],
+html:not(.dark) .bg-\[\#0F1115\],
+html:not(.dark) .bg-\[\#121419\],
+html:not(.dark) .bg-\[\#15171A\],
+html:not(.dark) .bg-\[\#181A1F\],
+html:not(.dark) .bg-\[\#1A1D23\],
+html:not(.dark) .bg-\[\#1F232A\],
+html:not(.dark) .bg-\[\#1F232B\],
+html:not(.dark) .bg-\[\#1F232C\],
+html:not(.dark) .bg-\[\#151B26\],
+html:not(.dark) .bg-\[\#111622\] {
+  background-color: #FFFFFF;
+}
+
+html:not(.dark) .bg-\[\#0A0B0D\]\/95,
+html:not(.dark) .bg-\[\#0A0B0E\]\/95,
+html:not(.dark) .bg-\[\#181A1F\]\/95 {
+  background-color: rgba(255, 255, 255, 0.96);
+}
+
+html:not(.dark) .bg-\[\#2A2F38\],
+html:not(.dark) .bg-\[\#2C2F36\],
+html:not(.dark) .bg-white\/\[0\.04\],
+html:not(.dark) .bg-white\/\[0\.05\],
+html:not(.dark) .bg-white\/\[0\.06\],
+html:not(.dark) .bg-white\/\[0\.07\],
+html:not(.dark) .bg-white\/\[0\.08\],
+html:not(.dark) .bg-white\/\[0\.1\] {
+  background-color: #EFF6FF;
+}
+
+html:not(.dark) .border-white\/\[0\.05\],
+html:not(.dark) .border-white\/\[0\.06\],
+html:not(.dark) .border-white\/\[0\.07\],
+html:not(.dark) .border-white\/\[0\.08\],
+html:not(.dark) .border-white\/\[0\.09\],
+html:not(.dark) .border-white\/\[0\.1\],
+html:not(.dark) .border-white\/\[0\.12\],
+html:not(.dark) .border-white\/\[0\.14\],
+html:not(.dark) .border-\[\#2C2F36\],
+html:not(.dark) .border-\[\#343842\] {
+  border-color: #BFDBFE;
+}
+
+html:not(.dark) .divide-white\/\[0\.05\] > :not(:first-child),
+html:not(.dark) .divide-white\/\[0\.06\] > :not(:first-child) {
+  border-color: #DBEAFE;
+}
+
+/* Text polarity inside white-only surfaces (keep white text intact on solid blue/red/green/amber buttons) */
+html:not(.dark) .text-\[\#F1F3F5\],
+html:not(.dark) .text-\[\#EAECEF\],
+html:not(.dark) .text-\[\#E5E7EB\],
+html:not(.dark) .text-\[\#D5DAE3\],
+html:not(.dark) .text-\[\#C4CBD6\],
+html:not(.dark) .text-\[\#B8BDC7\] {
+  color: #1E293B;
+}
+
+html:not(.dark) .text-\[\#98A0AD\],
+html:not(.dark) .text-\[\#8E94A0\],
+html:not(.dark) .text-\[\#6E7480\],
+html:not(.dark) .text-\[\#5C626E\] {
+  color: #475569;
+}
+
+html:not(.dark) .text-\[\#8DA2FF\],
+html:not(.dark) .text-\[\#758EFF\],
+html:not(.dark) .text-\[\#9FB2FF\] {
+  color: #2563EB;
+}
+
+html:not(.dark) .bg-\[\#15171A\] .text-white:not(.bg-blue-600):not(.bg-blue-700):not(.bg-\[\#5C7CFA\]):not(.bg-\[\#F04438\]):not(.bg-\[\#12B76A\]):not(.bg-emerald-600):not(.bg-red-600):not(.bg-slate-900):not(.bg-amber-600),
+html:not(.dark) .bg-\[\#0B0C0E\] .text-white:not(.bg-blue-600):not(.bg-blue-700):not(.bg-\[\#5C7CFA\]):not(.bg-\[\#F04438\]):not(.bg-\[\#12B76A\]):not(.bg-emerald-600):not(.bg-red-600):not(.bg-slate-900):not(.bg-amber-600),
+html:not(.dark) .bg-\[\#0F1115\] .text-white:not(.bg-blue-600):not(.bg-blue-700):not(.bg-\[\#5C7CFA\]):not(.bg-\[\#F04438\]):not(.bg-\[\#12B76A\]):not(.bg-emerald-600):not(.bg-red-600):not(.bg-slate-900):not(.bg-amber-600),
+html:not(.dark) .bg-\[\#000000\] .text-white:not(.bg-blue-600):not(.bg-blue-700):not(.bg-\[\#5C7CFA\]):not(.bg-\[\#F04438\]):not(.bg-\[\#12B76A\]):not(.bg-emerald-600):not(.bg-red-600):not(.bg-slate-900):not(.bg-amber-600) {
+  color: #0F172A;
+}
+
+/* Keep solid white text intact on colored buttons & pills */
+html:not(.dark) .bg-blue-600,
+html:not(.dark) .bg-blue-700,
+html:not(.dark) .bg-\[\#5C7CFA\],
+html:not(.dark) .bg-\[\#F04438\],
+html:not(.dark) .bg-\[\#12B76A\],
+html:not(.dark) .bg-emerald-600,
+html:not(.dark) .bg-red-600 {
+  color: #FFFFFF;
+}
+
+html:not(.dark) .bg-blue-600 .text-white,
+html:not(.dark) .bg-blue-700 .text-white,
+html:not(.dark) .bg-\[\#5C7CFA\] .text-white,
+html:not(.dark) .bg-\[\#F04438\] .text-white,
+html:not(.dark) .bg-\[\#12B76A\] .text-white,
+html:not(.dark) .bg-emerald-600 .text-white,
+html:not(.dark) .bg-red-600 .text-white {
+  color: #FFFFFF;
+}
+
+/* Also ensure dark:bg-* buttons in light mode keep crisp White/Blue button contrast */
+html:not(.dark) .bg-white.text-black {
+  background-color: #2563EB;
+  color: #FFFFFF;
+}
+html:not(.dark) .bg-white.text-black:hover {
+  background-color: #1D4ED8;
+}
+
+/* Clean blue focus ring for inputs in White & Blue mode */
+html:not(.dark) input:focus,
+html:not(.dark) select:focus,
+html:not(.dark) textarea:focus {
+  border-color: #2563EB;
+}
+
+

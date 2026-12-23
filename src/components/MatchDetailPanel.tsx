@@ -13,6 +13,7 @@ import {
   ExternalLink,
   Flag,
   Globe,
+  Lock,
   MapPin,
   RefreshCw,
   Share2,
@@ -145,7 +146,7 @@ export function MatchDetailPanel({
 }: MatchDetailPanelProps) {
   const consensusCacheKey = `consensus:${match.id}`;
 
-  const [tab, setTab] = useState<DetailTab>('details');
+  const [tab, setTab] = useState<DetailTab>(() => (match.state === 'post' ? 'corners' : 'details'));
   const [predTab, setPredTab] = useState<PredictSubTab>('scores');
   const [webFilter, setWebFilter] = useState<string>('all');
   const [summary, setSummary] = useState<MatchSummary | null>(null);
@@ -168,6 +169,7 @@ export function MatchDetailPanel({
     setStakeNote('');
     setUserVote(loadUserVote(match.id));
     setCopiedShare(false);
+    setTab(match.state === 'post' ? 'corners' : 'details');
 
     let cancelled = false;
     const loadSummary = (quiet = false) => {
@@ -392,26 +394,45 @@ export function MatchDetailPanel({
                   {sp.cornerLines.map((line) => {
                     const isOver = line.recommended === 'OVER';
                     const isPrimary = line.line === sp.primaryCornerPick.line;
+                    const grade = isPost
+                      ? (isOver ? cornersTotal > line.line : cornersTotal < line.line)
+                        ? 'WIN'
+                        : 'LOSE'
+                      : null;
                     return (
                       <div
                         key={`ck-${line.label}`}
                         className={`rounded-xl p-2.5 border ${
-                          isPrimary
-                            ? isOver
-                              ? 'bg-[#32D583]/12 border-[#32D583]/40 text-white'
-                              : 'bg-[#5C7CFA]/15 border-[#758EFF]/45 text-white'
-                            : 'bg-[#15171A] border-white/[0.06] text-[#C4CBD6]'
+                          grade === 'WIN'
+                            ? 'bg-emerald-50 dark:bg-[#32D583]/15 border-emerald-400 dark:border-[#32D583]/50 text-slate-900 dark:text-white'
+                            : grade === 'LOSE'
+                              ? 'bg-red-50 dark:bg-[#F04438]/12 border-red-300 dark:border-[#F04438]/40 text-slate-900 dark:text-white'
+                              : isPrimary
+                                ? isOver
+                                  ? 'bg-[#32D583]/12 border-[#32D583]/40 text-slate-900 dark:text-white'
+                                  : 'bg-[#5C7CFA]/15 border-[#758EFF]/45 text-slate-900 dark:text-white'
+                                : 'bg-blue-50/50 dark:bg-[#15171A] border-blue-100 dark:border-white/[0.06] text-slate-700 dark:text-[#C4CBD6]'
                         }`}
                       >
-                        <div className="text-[10.5px] font-bold text-white">
+                        <div className="text-[10.5px] font-bold text-slate-900 dark:text-white">
                           {isOver ? `Over ${line.label}` : `Under ${line.label}`}
                         </div>
-                        <div className={`text-[15px] font-extrabold mt-0.5 ${isOver ? 'text-[#32D583]' : 'text-[#9FB2FF]'}`}>
+                        <div className={`text-[15px] font-extrabold mt-0.5 ${isOver ? 'text-emerald-600 dark:text-[#32D583]' : 'text-blue-600 dark:text-[#9FB2FF]'}`}>
                           {line.recommendedPct}%
                         </div>
-                        <div className="text-[9.5px] text-[#8E94A0] mt-1 font-sans">
-                          O {line.overPct}% · U {line.underPct}%
-                        </div>
+                        {grade ? (
+                          <div className={`mt-1 inline-block px-2 py-0.5 rounded text-[10px] font-extrabold ${
+                            grade === 'WIN'
+                              ? 'bg-emerald-500 text-white dark:bg-[#32D583] dark:text-[#052E16]'
+                              : 'bg-red-500 text-white dark:bg-[#F04438]'
+                          }`}>
+                            {grade}
+                          </div>
+                        ) : (
+                          <div className="text-[9.5px] text-slate-500 dark:text-[#8E94A0] mt-1 font-sans">
+                            O {line.overPct}% · U {line.underPct}%
+                          </div>
+                        )}
                       </div>
                     );
                   })}
@@ -468,26 +489,45 @@ export function MatchDetailPanel({
                   {sp.goalKickLines.map((line) => {
                     const isOver = line.recommended === 'OVER';
                     const isPrimary = line.line === sp.primaryGoalKickPick.line;
+                    const grade = isPost && gkAvailable
+                      ? (isOver ? gkTotal > line.line : gkTotal < line.line)
+                        ? 'WIN'
+                        : 'LOSE'
+                      : null;
                     return (
                       <div
                         key={`gk-${line.label}`}
                         className={`rounded-xl p-2.5 border ${
-                          isPrimary
-                            ? isOver
-                              ? 'bg-[#32D583]/12 border-[#32D583]/40 text-white'
-                              : 'bg-[#5C7CFA]/15 border-[#758EFF]/45 text-white'
-                            : 'bg-[#15171A] border-white/[0.06] text-[#C4CBD6]'
+                          grade === 'WIN'
+                            ? 'bg-emerald-50 dark:bg-[#32D583]/15 border-emerald-400 dark:border-[#32D583]/50 text-slate-900 dark:text-white'
+                            : grade === 'LOSE'
+                              ? 'bg-red-50 dark:bg-[#F04438]/12 border-red-300 dark:border-[#F04438]/40 text-slate-900 dark:text-white'
+                              : isPrimary
+                                ? isOver
+                                  ? 'bg-[#32D583]/12 border-[#32D583]/40 text-slate-900 dark:text-white'
+                                  : 'bg-[#5C7CFA]/15 border-[#758EFF]/45 text-slate-900 dark:text-white'
+                                : 'bg-blue-50/50 dark:bg-[#15171A] border-blue-100 dark:border-white/[0.06] text-slate-700 dark:text-[#C4CBD6]'
                         }`}
                       >
-                        <div className="text-[10.5px] font-bold text-white">
+                        <div className="text-[10.5px] font-bold text-slate-900 dark:text-white">
                           {isOver ? `Over ${line.label}` : `Under ${line.label}`}
                         </div>
-                        <div className={`text-[15px] font-extrabold mt-0.5 ${isOver ? 'text-[#32D583]' : 'text-[#9FB2FF]'}`}>
+                        <div className={`text-[15px] font-extrabold mt-0.5 ${isOver ? 'text-emerald-600 dark:text-[#32D583]' : 'text-blue-600 dark:text-[#9FB2FF]'}`}>
                           {line.recommendedPct}%
                         </div>
-                        <div className="text-[9.5px] text-[#8E94A0] mt-1 font-sans">
-                          O {line.overPct}% · U {line.underPct}%
-                        </div>
+                        {grade ? (
+                          <div className={`mt-1 inline-block px-2 py-0.5 rounded text-[10px] font-extrabold ${
+                            grade === 'WIN'
+                              ? 'bg-emerald-500 text-white dark:bg-[#32D583] dark:text-[#052E16]'
+                              : 'bg-red-500 text-white dark:bg-[#F04438]'
+                          }`}>
+                            {grade}
+                          </div>
+                        ) : (
+                          <div className="text-[9.5px] text-slate-500 dark:text-[#8E94A0] mt-1 font-sans">
+                            O {line.overPct}% · U {line.underPct}%
+                          </div>
+                        )}
                       </div>
                     );
                   })}
@@ -1003,9 +1043,9 @@ export function MatchDetailPanel({
   };
 
   return (
-    <div className="bg-[#000000] text-white lg:border lg:border-white/[0.08] lg:rounded-3xl overflow-hidden flex flex-col min-h-[100dvh] lg:min-h-0">
+    <div className="bg-[#EFF6FF] dark:bg-[#000000] text-slate-900 dark:text-white lg:border lg:border-blue-200 dark:lg:border-white/[0.08] lg:rounded-3xl overflow-hidden flex flex-col min-h-[100dvh] lg:min-h-0">
       {/* Top Action Bar */}
-      <div className="sticky top-0 z-20 flex items-center justify-between px-4 py-3 bg-[#0A0B0D]/95 backdrop-blur-xl border-b border-white/[0.06]">
+      <div className="sticky top-0 z-20 flex items-center justify-between px-4 py-3 bg-white/95 dark:bg-[#0A0B0D]/95 backdrop-blur-xl border-b border-blue-200 dark:border-white/[0.06]">
         <div className="flex items-center gap-2">
           {onClose ? (
             <button
@@ -1159,8 +1199,8 @@ export function MatchDetailPanel({
         </div>
       </div>
 
-      {/* Scrollable clean 7 Tabs (Info, Predict, Corners, Stats, Lineup, Events, Full AI last) */}
-      <div className="flex items-center overflow-x-auto no-scrollbar border-b border-white/[0.08] bg-[#121419] px-1">
+      {/* Scrollable clean 7 Tabs — When match ends, only Corners & Full AI remain open */}
+      <div className="flex items-center overflow-x-auto no-scrollbar border-b border-blue-200 dark:border-white/[0.08] bg-white dark:bg-[#121419] px-1">
         {([
           { id: 'details', label: 'Info' },
           { id: 'predictions', label: 'Predict' },
@@ -1171,25 +1211,66 @@ export function MatchDetailPanel({
           { id: 'ai', label: 'Full AI' },
         ] as const).map((t) => {
           const active = tab === t.id;
+          const isClosedPost = isPost && t.id !== 'corners' && t.id !== 'ai';
           return (
             <button
               key={t.id}
               type="button"
               onClick={() => setTab(t.id)}
-              className={`min-h-[44px] flex-1 min-w-[60px] px-2 py-3 text-[12px] sm:text-[13px] font-bold relative whitespace-nowrap shrink-0 transition-colors cursor-pointer ${
-                active ? 'text-white' : t.id === 'ai' ? 'text-[#32D583] hover:text-white' : 'text-[#8E94A0] hover:text-white'
+              className={`min-h-[44px] flex-1 min-w-[60px] px-2 py-3 text-[12px] sm:text-[13px] font-bold relative whitespace-nowrap shrink-0 transition-colors cursor-pointer inline-flex items-center justify-center gap-1 ${
+                active
+                  ? 'text-blue-700 dark:text-white'
+                  : isClosedPost
+                    ? 'text-slate-400 dark:text-[#4D5462]'
+                    : t.id === 'ai'
+                      ? 'text-emerald-600 dark:text-[#32D583] hover:text-blue-700 dark:hover:text-white'
+                      : 'text-slate-500 dark:text-[#8E94A0] hover:text-slate-900 dark:hover:text-white'
               }`}
             >
-              {t.label}
-              {active && <span className={`absolute bottom-0 left-1.5 right-1.5 h-[3px] rounded-full ${t.id === 'ai' ? 'bg-[#32D583]' : 'bg-[#758EFF]'}`} />}
+              {isClosedPost && <Lock className="w-3 h-3 shrink-0" />}
+              <span>{t.label}</span>
+              {active && <span className={`absolute bottom-0 left-1.5 right-1.5 h-[3px] rounded-full ${t.id === 'ai' ? 'bg-emerald-500 dark:bg-[#32D583]' : 'bg-blue-600 dark:bg-[#758EFF]'}`} />}
             </button>
           );
         })}
       </div>
 
       {/* Tab Content (concise, zero horizontal overflow on phones) */}
-      <div className="p-4 sm:p-5 pb-12 space-y-4 bg-[#000000] flex-1 min-w-0 overflow-x-hidden">
-        {tab === 'details' && (
+      <div className="p-4 sm:p-5 pb-12 space-y-4 bg-[#EFF6FF] dark:bg-[#000000] flex-1 min-w-0 overflow-x-hidden">
+        {isPost && tab !== 'corners' && tab !== 'ai' && (
+          <div className="rounded-3xl bg-white dark:bg-[#15171A] border border-blue-200 dark:border-white/[0.08] p-7 text-center space-y-4 shadow-sm dark:shadow-none">
+            <div className="w-12 h-12 rounded-full bg-blue-50 dark:bg-white/[0.06] border border-blue-200 dark:border-white/[0.1] mx-auto flex items-center justify-center text-blue-600 dark:text-[#8E94A0]">
+              <Lock className="w-6 h-6" />
+            </div>
+            <div className="space-y-1">
+              <h3 className="text-[17px] font-display font-bold text-slate-900 dark:text-white">
+                Match Ended ({match.home.score} - {match.away.score})
+              </h3>
+              <p className="text-[13px] text-slate-600 dark:text-[#8E94A0] max-w-sm mx-auto leading-relaxed">
+                This section is closed after Full-Time. Only <strong>Corners</strong> and <strong>Full AI</strong> remain open with Win / Lose results.
+              </p>
+            </div>
+            <div className="flex flex-wrap items-center justify-center gap-2.5">
+              <button
+                type="button"
+                onClick={() => setTab('corners')}
+                className="inline-flex items-center gap-2 px-5 py-2.5 rounded-xl bg-blue-600 dark:bg-[#5C7CFA] text-white text-[13.5px] font-bold hover:opacity-95 transition-opacity cursor-pointer"
+              >
+                <Flag className="w-4 h-4" />
+                <span>Corners (Win / Lose)</span>
+              </button>
+              <button
+                type="button"
+                onClick={() => setTab('ai')}
+                className="inline-flex items-center gap-2 px-5 py-2.5 rounded-xl bg-emerald-600 dark:bg-[#32D583] text-white dark:text-[#052E16] text-[13.5px] font-bold hover:opacity-95 transition-opacity cursor-pointer"
+              >
+                <TrendingUp className="w-4 h-4" />
+                <span>Full AI (Old Picks &amp; Win / Lose)</span>
+              </button>
+            </div>
+          </div>
+        )}
+        {!isPost && tab === 'details' && (
           <>
             <div className="rounded-2xl bg-[#15171A] border border-white/[0.06] px-4 py-3.5 flex items-center justify-between gap-2 text-[13.5px]">
               <span className="truncate text-[#F1F3F5] font-medium">
@@ -1400,38 +1481,17 @@ export function MatchDetailPanel({
           </>
         )}
 
-        {tab === 'predictions' && renderPredictionsStack()}
+        {!isPost && tab === 'predictions' && renderPredictionsStack()}
 
         {tab === 'ai' && (
-          isPost ? (
-            <div className="rounded-3xl bg-[#15171A] border border-white/[0.08] p-7 text-center space-y-4">
-              <div className="w-12 h-12 rounded-full bg-white/[0.06] border border-white/[0.1] mx-auto flex items-center justify-center text-[#8E94A0]">
-                <AlertCircle className="w-6 h-6" />
-              </div>
-              <div className="space-y-1">
-                <h3 className="text-[17px] font-display font-bold text-white">
-                  Full AI Predictions Closed
-                </h3>
-                <p className="text-[13px] text-[#8E94A0] max-w-sm mx-auto leading-relaxed">
-                  This match has ended. AI predictions are closed — Corners &amp; Goal Kicks remain available.
-                </p>
-              </div>
-              <button
-                type="button"
-                onClick={() => setTab('corners')}
-                className="inline-flex items-center gap-2 px-5 py-2.5 rounded-xl bg-[#32D583]/15 border border-[#32D583]/40 text-[#32D583] text-[13.5px] font-bold hover:bg-[#32D583]/25 transition-colors cursor-pointer"
-              >
-                <Flag className="w-4 h-4" />
-                <span>View Corners &amp; Goal Kicks</span>
-              </button>
-            </div>
-          ) : (
-            <FullAiBrain
-              match={match}
-              homeLineup={summary?.homeLineup || []}
-              awayLineup={summary?.awayLineup || []}
-            />
-          )
+          <FullAiBrain
+            match={match}
+            homeLineup={summary?.homeLineup || []}
+            awayLineup={summary?.awayLineup || []}
+            tracker={summary?.tracker}
+            incidents={displayIncidents}
+            lockedFirstHalf={prediction.lockedFirstHalf}
+          />
         )}
 
         {tab === 'corners' && (
@@ -1460,7 +1520,7 @@ export function MatchDetailPanel({
           </div>
         )}
 
-        {tab === 'stats' && (
+        {!isPost && tab === 'stats' && (
           <div className="rounded-3xl bg-[#15171A] border border-white/[0.06] p-5">
             {summaryLoading ? (
               <div className="space-y-3 animate-pulse">
@@ -1500,7 +1560,7 @@ export function MatchDetailPanel({
           </div>
         )}
 
-        {tab === 'events' && (
+        {!isPost && tab === 'events' && (
           <div className="rounded-3xl bg-[#15171A] border border-white/[0.06] p-4">
             {summaryLoading && !displayIncidents.length ? (
               <div className="space-y-3 py-2 animate-pulse">
@@ -1546,7 +1606,7 @@ export function MatchDetailPanel({
           </div>
         )}
 
-        {tab === 'lineups' && (
+        {!isPost && tab === 'lineups' && (
           <div className="rounded-3xl bg-[#15171A] border border-white/[0.06] p-5">
             {summaryLoading ? (
               <div className="space-y-2.5 py-2 animate-pulse">

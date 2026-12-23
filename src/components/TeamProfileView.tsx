@@ -215,11 +215,11 @@ export function TeamProfileView({ teamId, initialName, initialLogo, onBack, onSe
             </div>
 
             {tab === 'ai' ? (
-              <div className="p-4 bg-[#000000]">
+              <div className="p-4 bg-[#F4F8FF] dark:bg-[#000000]">
                 {nextMatch ? (
                   <FullAiBrain match={nextMatch} />
                 ) : (
-                  <div className="p-8 text-center text-[13px] text-[#8E94A0] rounded-2xl bg-[#15171A] border border-white/[0.08]">
+                  <div className="p-8 text-center text-[13px] text-slate-600 dark:text-[#8E94A0] rounded-2xl bg-white dark:bg-[#15171A] border border-blue-200 dark:border-white/[0.08]">
                     No upcoming match scheduled for AI prediction yet.
                   </div>
                 )}

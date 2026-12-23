@@ -1,4 +1,5 @@
 import { MatchItem } from '../types';
+import { playCustomSoundIfSet } from './customSounds';
 
 export type MatchAlertType =
   | 'soon'
@@ -165,13 +166,30 @@ function playWhistleBurst(ctx: AudioContext, startOffset: number, duration: numb
   lfo.stop(t0 + duration + 0.03);
 }
 
-/** Play notification audio tailored to BOTH event type AND chosen Sofascore sound preset */
+/** Play notification audio tailored to custom uploaded file OR event type & chosen preset */
 export function playAlertSound(type: MatchAlertType, presetOverride?: SoundPresetId): void {
+  const playBuiltIn = () => {
+    try {
+      const ctx = getAudioContext();
+      if (!ctx) return;
+      if (ctx.state === 'suspended') ctx.resume().catch(() => {});
+      const preset = presetOverride || loadSoundPreset();
+      playPresetAudio(ctx, type, preset);
+    } catch {
+      // ignore audio restrictions
+    }
+  };
+
+  if (typeof window === 'undefined') return;
+  playCustomSoundIfSet(type)
+    .then((played) => {
+      if (!played) playBuiltIn();
+    })
+    .catch(() => playBuiltIn());
+}
+
+function playPresetAudio(ctx: AudioContext, type: MatchAlertType, preset: SoundPresetId): void {
   try {
-    const ctx = getAudioContext();
-    if (!ctx) return;
-    if (ctx.state === 'suspended') ctx.resume().catch(() => {});
-    const preset = presetOverride || loadSoundPreset();
 
     if (preset === 'stadium' && (type === 'goal' || type === 'penalty')) {
       // Rich stadium brass horn + crowd roar swell

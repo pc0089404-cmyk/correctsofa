@@ -72,7 +72,7 @@ export function AlertsBanner({ alert, onDismiss, onOpenMatch }: AlertsBannerProp
           if (onOpenMatch && alert.matchId !== 'test') onOpenMatch(alert.matchId);
           onDismiss();
         }}
-        className={`flex items-center gap-3.5 px-4 py-3.5 rounded-2xl bg-[#181A1F]/95 backdrop-blur-xl border ${style.accent} shadow-[0_16px_44px_rgba(0,0,0,0.7)] cursor-pointer`}
+        className={`flex items-center gap-3.5 px-4 py-3.5 rounded-2xl bg-white/95 dark:bg-[#181A1F]/95 backdrop-blur-xl border ${style.accent} shadow-[0_14px_36px_rgba(37,99,235,0.22)] dark:shadow-[0_16px_44px_rgba(0,0,0,0.7)] cursor-pointer`}
       >
         {alert.teamLogo ? (
           <img
@@ -88,10 +88,10 @@ export function AlertsBanner({ alert, onDismiss, onOpenMatch }: AlertsBannerProp
                 el.style.display = 'none';
               }
             }}
-            className="w-10 h-10 rounded-full object-contain bg-white/10 p-1.5 shrink-0"
+            className="w-10 h-10 rounded-full object-contain bg-blue-50 dark:bg-white/10 p-1.5 shrink-0"
           />
         ) : (
-          <div className="w-10 h-10 rounded-full bg-white/10 flex items-center justify-center shrink-0 text-white">
+          <div className="w-10 h-10 rounded-full bg-blue-50 dark:bg-white/10 flex items-center justify-center shrink-0 text-blue-700 dark:text-white">
             <Icon className="w-4.5 h-4.5" />
           </div>
         )}
@@ -102,12 +102,12 @@ export function AlertsBanner({ alert, onDismiss, onOpenMatch }: AlertsBannerProp
               {style.label}
             </span>
             {alert.minute && (
-              <span className="text-[11px] font-mono-num text-[#8E94A0]">{alert.minute}</span>
+              <span className="text-[11px] font-mono-num text-slate-500 dark:text-[#8E94A0]">{alert.minute}</span>
             )}
-            <Volume2 className="w-3.5 h-3.5 text-[#758EFF] ml-auto shrink-0" />
+            <Volume2 className="w-3.5 h-3.5 text-blue-600 dark:text-[#758EFF] ml-auto shrink-0" />
           </div>
-          <div className="text-[14px] font-bold text-white break-words leading-snug">{alert.title}</div>
-          <div className="text-[12px] text-[#B8BDC7] break-words leading-snug mt-0.5">{alert.body}</div>
+          <div className="text-[14px] font-bold text-slate-900 dark:text-white break-words leading-snug">{alert.title}</div>
+          <div className="text-[12px] text-slate-600 dark:text-[#B8BDC7] break-words leading-snug mt-0.5">{alert.body}</div>
         </div>
 
         <button
@@ -117,7 +117,7 @@ export function AlertsBanner({ alert, onDismiss, onOpenMatch }: AlertsBannerProp
             e.stopPropagation();
             onDismiss();
           }}
-          className="w-8 h-8 rounded-full flex items-center justify-center text-[#8E94A0] hover:text-white hover:bg-white/10 shrink-0 cursor-pointer"
+          className="w-8 h-8 rounded-full flex items-center justify-center text-slate-500 dark:text-[#8E94A0] hover:text-slate-900 dark:hover:text-white hover:bg-blue-50 dark:hover:bg-white/10 shrink-0 cursor-pointer"
         >
           <X className="w-4 h-4" />
         </button>

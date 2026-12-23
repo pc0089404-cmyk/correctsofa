@@ -73,10 +73,10 @@ export function FeaturedMatchCard({
   const isSubscribed = subscribedIds.includes(match.id);
 
   return (
-    <div className="relative overflow-hidden rounded-3xl bg-gradient-to-br from-[#1B2233] via-[#14171F] to-[#0D0F14] border border-white/[0.1] p-6 sm:p-7 shadow-[0_14px_40px_rgba(0,0,0,0.45)]">
+    <div className="relative overflow-hidden rounded-3xl bg-gradient-to-br from-white via-[#F0F6FF] to-[#DBEAFE] dark:from-[#1B2233] dark:via-[#14171F] dark:to-[#0D0F14] border border-blue-200 dark:border-white/[0.1] p-6 sm:p-7 shadow-[0_12px_32px_rgba(37,99,235,0.14)] dark:shadow-[0_14px_40px_rgba(0,0,0,0.45)]">
       {/* Subtle ambient glow */}
       <div
-        className="pointer-events-none absolute -top-16 left-1/2 -translate-x-1/2 w-[280px] h-[160px] rounded-full bg-[#5C7CFA]/18 blur-3xl"
+        className="pointer-events-none absolute -top-16 left-1/2 -translate-x-1/2 w-[280px] h-[160px] rounded-full bg-blue-400/20 dark:bg-[#5C7CFA]/18 blur-3xl"
         aria-hidden="true"
       />
 
@@ -86,14 +86,14 @@ export function FeaturedMatchCard({
           <span
             className={`inline-flex items-center gap-1.5 px-3 py-1 rounded-full text-[11px] font-extrabold tracking-wider shrink-0 ${
               isLive
-                ? 'bg-[#F04438]/20 text-[#F97066] border border-[#F04438]/40'
-                : 'bg-[#5C7CFA]/20 text-[#9FB2FF] border border-[#758EFF]/35'
+                ? 'bg-red-500/15 dark:bg-[#F04438]/20 text-red-700 dark:text-[#F97066] border border-red-300 dark:border-[#F04438]/40'
+                : 'bg-blue-600 dark:bg-[#5C7CFA]/20 text-white dark:text-[#9FB2FF] border border-blue-600 dark:border-[#758EFF]/35'
             }`}
           >
             <Flame className="w-3.5 h-3.5" />
             <span>{isLive ? 'LIVE NOW' : 'BIG MATCH'}</span>
           </span>
-          <span className="text-[13px] font-semibold text-[#B8BDC7] truncate">
+          <span className="text-[13px] font-semibold text-blue-900/75 dark:text-[#B8BDC7] truncate">
             {match.leagueName}
           </span>
         </div>
@@ -104,7 +104,7 @@ export function FeaturedMatchCard({
               type="button"
               aria-label="Previous big match"
               onClick={() => setIndex((i) => (i - 1 + featuredList.length) % featuredList.length)}
-              className="w-8 h-8 rounded-full bg-white/[0.06] hover:bg-white/[0.12] border border-white/[0.08] inline-flex items-center justify-center text-white cursor-pointer transition-colors"
+              className="w-8 h-8 rounded-full bg-white dark:bg-white/[0.06] hover:bg-blue-50 dark:hover:bg-white/[0.12] border border-blue-200 dark:border-white/[0.08] inline-flex items-center justify-center text-blue-700 dark:text-white cursor-pointer transition-colors"
             >
               <ChevronLeft className="w-4 h-4" />
             </button>
@@ -112,7 +112,7 @@ export function FeaturedMatchCard({
               type="button"
               aria-label="Next big match"
               onClick={() => setIndex((i) => (i + 1) % featuredList.length)}
-              className="w-8 h-8 rounded-full bg-white/[0.06] hover:bg-white/[0.12] border border-white/[0.08] inline-flex items-center justify-center text-white cursor-pointer transition-colors"
+              className="w-8 h-8 rounded-full bg-white dark:bg-white/[0.06] hover:bg-blue-50 dark:hover:bg-white/[0.12] border border-blue-200 dark:border-white/[0.08] inline-flex items-center justify-center text-blue-700 dark:text-white cursor-pointer transition-colors"
             >
               <ChevronRight className="w-4 h-4" />
             </button>
@@ -128,7 +128,7 @@ export function FeaturedMatchCard({
       >
         {/* Home Team */}
         <div className="flex flex-col items-center gap-3 min-w-0">
-          <div className="p-2 rounded-2xl bg-white/[0.04] group-hover:scale-105 transition-transform">
+          <div className="p-2 rounded-2xl bg-white dark:bg-white/[0.04] shadow-sm dark:shadow-none group-hover:scale-105 transition-transform">
             <TeamCrest
               src={match.home.logo}
               name={match.home.name}
@@ -137,7 +137,7 @@ export function FeaturedMatchCard({
               size="xl"
             />
           </div>
-          <span className="text-[16px] sm:text-[18px] font-bold text-white leading-snug line-clamp-2">
+          <span className="text-[16px] sm:text-[18px] font-bold text-slate-900 dark:text-white leading-snug line-clamp-2">
             {match.home.shortName}
           </span>
         </div>
@@ -146,12 +146,12 @@ export function FeaturedMatchCard({
         <div className="flex flex-col items-center justify-center min-w-[78px] sm:min-w-[96px]">
           {isLive || isPost ? (
             <>
-              <div className="font-mono-num text-[30px] sm:text-[34px] font-extrabold text-white leading-none tracking-tight">
-                {match.home.score} <span className="text-[#6B7280] text-[22px]">-</span> {match.away.score}
+              <div className="font-mono-num text-[30px] sm:text-[34px] font-extrabold text-slate-900 dark:text-white leading-none tracking-tight">
+                {match.home.score} <span className="text-blue-400 dark:text-[#6B7280] text-[22px]">-</span> {match.away.score}
               </div>
               <span
                 className={`mt-2 text-[12.5px] font-extrabold font-mono-num ${
-                  isLive ? 'text-[#F04438]' : 'text-[#98A0AD]'
+                  isLive ? 'text-red-600 dark:text-[#F04438]' : 'text-slate-500 dark:text-[#98A0AD]'
                 }`}
               >
                 {isLive ? match.displayClock || 'LIVE' : 'FULL TIME'}
@@ -159,10 +159,10 @@ export function FeaturedMatchCard({
             </>
           ) : (
             <>
-              <div className="text-[20px] sm:text-[23px] font-extrabold text-white font-mono-num tracking-tight">
+              <div className="text-[20px] sm:text-[23px] font-extrabold text-slate-900 dark:text-white font-mono-num tracking-tight">
                 {formatFeaturedTime(match.date)}
               </div>
-              <span className="mt-1.5 text-[12px] font-bold uppercase tracking-widest text-[#8DA2FF]">
+              <span className="mt-1.5 text-[12px] font-bold uppercase tracking-widest text-blue-600 dark:text-[#8DA2FF]">
                 VS
               </span>
             </>
@@ -171,7 +171,7 @@ export function FeaturedMatchCard({
 
         {/* Away Team */}
         <div className="flex flex-col items-center gap-3 min-w-0">
-          <div className="p-2 rounded-2xl bg-white/[0.04] group-hover:scale-105 transition-transform">
+          <div className="p-2 rounded-2xl bg-white dark:bg-white/[0.04] shadow-sm dark:shadow-none group-hover:scale-105 transition-transform">
             <TeamCrest
               src={match.away.logo}
               name={match.away.name}
@@ -180,18 +180,18 @@ export function FeaturedMatchCard({
               size="xl"
             />
           </div>
-          <span className="text-[16px] sm:text-[18px] font-bold text-white leading-snug line-clamp-2">
+          <span className="text-[16px] sm:text-[18px] font-bold text-slate-900 dark:text-white leading-snug line-clamp-2">
             {match.away.shortName}
           </span>
         </div>
       </button>
 
       {/* Open, relaxed footer row */}
-      <div className="relative mt-6 pt-4 border-t border-white/[0.07] flex items-center justify-between gap-3">
+      <div className="relative mt-6 pt-4 border-t border-blue-200 dark:border-white/[0.07] flex items-center justify-between gap-3">
         <button
           type="button"
           onClick={() => onSelectMatch(match.id)}
-          className="text-[13.5px] font-semibold text-[#B8C4FF] hover:text-white transition-colors cursor-pointer text-left"
+          className="text-[13.5px] font-semibold text-blue-700 dark:text-[#B8C4FF] hover:text-blue-900 dark:hover:text-white transition-colors cursor-pointer text-left"
         >
           Tap match to scroll down for details &amp; predictions →
         </button>
@@ -202,8 +202,8 @@ export function FeaturedMatchCard({
           onClick={() => onToggleAlert(match)}
           className={`w-10 h-10 rounded-full inline-flex items-center justify-center shrink-0 border transition-all active:scale-95 cursor-pointer ${
             isSubscribed
-              ? 'bg-[#5C7CFA] border-[#8DA2FF] text-white shadow-[0_0_16px_rgba(92,124,250,0.45)]'
-              : 'bg-white/[0.05] border-white/[0.12] text-[#D1D5DB] hover:border-[#758EFF] hover:text-white'
+              ? 'bg-blue-600 dark:bg-[#5C7CFA] border-blue-600 dark:border-[#8DA2FF] text-white shadow-[0_0_16px_rgba(37,99,235,0.4)] dark:shadow-[0_0_16px_rgba(92,124,250,0.45)]'
+              : 'bg-white dark:bg-white/[0.05] border-blue-200 dark:border-white/[0.12] text-blue-700 dark:text-[#D1D5DB] hover:border-blue-500 dark:hover:border-[#758EFF]'
           }`}
         >
           {isSubscribed ? <BellRing className="w-[18px] h-[18px]" /> : <Bell className="w-[18px] h-[18px]" />}
@@ -220,7 +220,7 @@ export function FeaturedMatchCard({
               aria-label={`Show featured match ${i + 1}`}
               onClick={() => setIndex(i)}
               className={`h-1.5 rounded-full transition-all cursor-pointer ${
-                i === safeIndex ? 'w-6 bg-[#8DA2FF]' : 'w-1.5 bg-white/25 hover:bg-white/45'
+                i === safeIndex ? 'w-6 bg-blue-600 dark:bg-[#8DA2FF]' : 'w-1.5 bg-blue-300 dark:bg-white/25 hover:bg-blue-400 dark:hover:bg-white/45'
               }`}
             />
           ))}

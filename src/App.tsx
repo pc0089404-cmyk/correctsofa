@@ -61,6 +61,24 @@ import { TeamProfileView } from './components/TeamProfileView';
 import { TeamCrest } from './components/TeamCrest';
 import { ProfileSettingsView } from './components/ProfileSettingsView';
 import { SearchPageView } from './components/SearchPageView';
+import { AppLockScreen } from './components/AppLockScreen';
+import {
+  applyThemeMode,
+  AppThemeMode,
+  clearPersonalProfile,
+  loadPersonalProfile,
+  loadThemeMode,
+  PersonalProfilePrefs,
+  savePersonalProfile,
+  saveThemeMode,
+} from './lib/profilePrefs';
+import { clearAllCustomSounds } from './lib/customSounds';
+import {
+  clearSecurityConfig,
+  hasAnySecurityLock,
+  loadSecurityConfig,
+  SecurityLockConfig,
+} from './lib/securityLock';
 import {
   clearSavedAccessToken,
   hasExceededInactivityWindow,
@@ -169,8 +187,31 @@ export default function App() {
   const activeBearerRef = useRef<string | null>(null);
   const forceExpireLogoutRef = useRef<(notice?: string) => void>(() => {});
 
+  const [themeMode, setThemeMode] = useState<AppThemeMode>(() => loadThemeMode());
+  const [personalProfile, setPersonalProfile] = useState<PersonalProfilePrefs>(() => loadPersonalProfile());
+  const [securityConfig, setSecurityConfig] = useState<SecurityLockConfig>(() => loadSecurityConfig());
+  const [appLocked, setAppLocked] = useState<boolean>(() => hasAnySecurityLock(loadSecurityConfig()));
+  const hiddenAtRef = useRef<number | null>(null);
+
   useEffect(() => {
-    document.documentElement.classList.add('dark');
+    applyThemeMode(themeMode);
+  }, [themeMode]);
+
+  useEffect(() => {
+    const onVisibility = () => {
+      if (document.visibilityState === 'hidden') {
+        hiddenAtRef.current = Date.now();
+      } else if (document.visibilityState === 'visible') {
+        const hiddenAt = hiddenAtRef.current;
+        hiddenAtRef.current = null;
+        if (hiddenAt && Date.now() - hiddenAt >= 10_000 && hasAnySecurityLock(loadSecurityConfig())) {
+          setSecurityConfig(loadSecurityConfig());
+          setAppLocked(true);
+        }
+      }
+    };
+    document.addEventListener('visibilitychange', onVisibility);
+    return () => document.removeEventListener('visibilitychange', onVisibility);
   }, []);
 
   useEffect(() => {
@@ -1055,11 +1096,69 @@ export default function App() {
     if (window.innerWidth < 1024) setMobileDrawerOpen(true);
   }, []);
 
+  const handleChangeTheme = useCallback(
+    (next: AppThemeMode) => {
+      setThemeMode(next);
+      saveThemeMode(next);
+      showToast(next === 'light' ? 'Switched to Light & Blue theme' : 'Switched to Dark theme');
+    },
+    [showToast]
+  );
+
+  const handleUpdateProfile = useCallback(
+    (next: PersonalProfilePrefs) => {
+      setPersonalProfile(next);
+      savePersonalProfile(next);
+    },
+    []
+  );
+
+  const handleResetEverything = useCallback(async () => {
+    await clearAllCustomSounds();
+    clearSecurityConfig();
+    clearPersonalProfile();
+    try {
+      const toRemove: string[] = [];
+      for (let i = 0; i < window.localStorage.length; i++) {
+        const k = window.localStorage.key(i);
+        if (
+          k &&
+          (k.startsWith('correctsofa-ai-') ||
+            k.startsWith('correctsofa-locked-pred-') ||
+            k.startsWith('correctsofa-sound') ||
+            k.startsWith('correctsofa-alert') ||
+            k.startsWith('correctsofa-subscribed') ||
+            k.startsWith('correctsofa-inapp') ||
+            k.startsWith('correctsofa-phone-push'))
+        ) {
+          toRemove.push(k);
+        }
+      }
+      toRemove.forEach((k) => window.localStorage.removeItem(k));
+    } catch {
+      // ignore storage errors
+    }
+    setThemeMode('dark');
+    applyThemeMode('dark');
+    setPersonalProfile({ displayName: '', avatarDataUrl: null, bio: '' });
+    setSecurityConfig({});
+    setAppLocked(false);
+    setSoundEnabled(true);
+    setSoundPreset('sofascore');
+    setCategories({ scoreGoal: true, startFinish: true, info: true });
+    setInAppPopupEnabled(false);
+    setPhonePushEnabled(true);
+    setSubscribedIds([]);
+    setAlertHistory([]);
+    predictionsCacheRef.current.clear();
+    showToast('All settings reset to default');
+  }, [showToast]);
+
   if (accessStatus === 'checking') {
     return (
-      <div className="min-h-screen bg-[#000000] text-white flex flex-col items-center justify-center gap-3">
+      <div className="min-h-screen bg-[#EAF2FF] dark:bg-[#000000] text-slate-900 dark:text-white flex flex-col items-center justify-center gap-3">
         <CorrectSofaLogo size={54} showWordmark />
-        <p className="text-[12.5px] text-[#8E94A0]">Opening CorrectSofa…</p>
+        <p className="text-[12.5px] text-slate-600 dark:text-[#8E94A0]">Opening CorrectSofa…</p>
       </div>
     );
   }
@@ -1101,8 +1200,17 @@ export default function App() {
     );
   }
 
+  if (appLocked && hasAnySecurityLock(securityConfig)) {
+    return (
+      <AppLockScreen
+        config={securityConfig}
+        onUnlocked={() => setAppLocked(false)}
+      />
+    );
+  }
+
   return (
-    <div className="min-h-screen flex flex-col bg-[#000000] text-white pb-32 lg:pb-10">
+    <div className="min-h-screen flex flex-col bg-[#EAF2FF] dark:bg-[#000000] text-slate-900 dark:text-white pb-32 lg:pb-10 transition-colors">
       {/* Live Alert Floating Banner (only shown if user enables In-App Message Popups in Settings) */}
       {inAppPopupEnabled && (
         <AlertsBanner
@@ -1116,8 +1224,8 @@ export default function App() {
         />
       )}
 
-      {/* Spacious OLED Header — STRICTLY ONE LOGO */}
-      <header className="sticky top-0 z-40 bg-[#0A0B0D]/95 backdrop-blur-xl border-b border-white/[0.06]">
+      {/* Spacious Header — STRICTLY ONE LOGO */}
+      <header className="sticky top-0 z-40 bg-white/95 dark:bg-[#0A0B0D]/95 backdrop-blur-xl border-b border-blue-200 dark:border-white/[0.06] transition-colors">
         <div className="max-w-[1440px] mx-auto px-4 sm:px-6 py-3.5 flex items-center gap-3.5">
           {/* Single responsive logo (no duplicates!) */}
           <button
@@ -1137,8 +1245,8 @@ export default function App() {
 
           {/* Bright White Pill Search Bar */}
           <div className="relative flex-1 min-w-0 max-w-[560px]">
-            <div className="h-12 rounded-full bg-white text-black px-4 flex items-center gap-2.5 shadow-sm">
-              <Search className="w-5 h-5 text-[#1E222B] shrink-0" />
+            <div className="h-12 rounded-full bg-blue-50 dark:bg-white border border-blue-200 dark:border-transparent text-slate-900 dark:text-black px-4 flex items-center gap-2.5 shadow-sm">
+              <Search className="w-5 h-5 text-blue-600 dark:text-[#1E222B] shrink-0" />
               <input
                 type="search"
                 value={searchQuery}
@@ -1156,7 +1264,7 @@ export default function App() {
                   if (activeTab !== 'scores') setActiveTab('scores');
                 }}
                 placeholder="Search PSG, Arsenal, Real Madrid…"
-                className="flex-1 min-w-0 bg-transparent text-[15px] font-medium text-black placeholder:text-[#6B7280] focus:outline-none"
+                className="flex-1 min-w-0 bg-transparent text-[15px] font-medium text-slate-900 dark:text-black placeholder:text-slate-500 dark:placeholder:text-[#6B7280] focus:outline-none"
               />
               {searchQuery && (
                 <button
@@ -1167,7 +1275,7 @@ export default function App() {
                     setGlobalResults([]);
                     setGlobalDropdownOpen(false);
                   }}
-                  className="text-[#6B7280] hover:text-black cursor-pointer"
+                  className="text-slate-500 hover:text-slate-900 dark:text-[#6B7280] dark:hover:text-black cursor-pointer"
                 >
                   <X className="w-4 h-4" />
                 </button>
@@ -1175,23 +1283,23 @@ export default function App() {
             </div>
 
             {globalDropdownOpen && searchQuery.trim().length >= 2 && (
-              <div className="absolute left-0 right-0 mt-2 bg-[#15171A] border border-white/[0.1] rounded-2xl shadow-2xl overflow-hidden max-h-80 overflow-y-auto z-50">
-                <div className="px-4 py-2.5 bg-[#0F1115] border-b border-white/[0.06] flex items-center justify-between text-[11.5px] font-semibold text-[#8E94A0]">
+              <div className="absolute left-0 right-0 mt-2 bg-white dark:bg-[#15171A] border border-blue-200 dark:border-white/[0.1] rounded-2xl shadow-2xl overflow-hidden max-h-80 overflow-y-auto z-50">
+                <div className="px-4 py-2.5 bg-blue-50 dark:bg-[#0F1115] border-b border-blue-100 dark:border-white/[0.06] flex items-center justify-between text-[11.5px] font-semibold text-blue-800 dark:text-[#8E94A0]">
                   <span>{globalSearching ? 'Searching clubs…' : `Clubs (${globalResults.length})`}</span>
                   <button
                     type="button"
                     onClick={() => setGlobalDropdownOpen(false)}
-                    className="text-white hover:text-[#758EFF] cursor-pointer"
+                    className="text-blue-700 dark:text-white hover:text-blue-900 dark:hover:text-[#758EFF] cursor-pointer"
                   >
                     Close
                   </button>
                 </div>
                 {globalResults.length === 0 && !globalSearching ? (
-                  <div className="p-4 text-[12.5px] text-[#8E94A0]">
+                  <div className="p-4 text-[12.5px] text-slate-600 dark:text-[#8E94A0]">
                     No clubs matched &ldquo;{searchQuery}&rdquo;.
                   </div>
                 ) : (
-                  <div className="divide-y divide-white/[0.05]">
+                  <div className="divide-y divide-blue-100 dark:divide-white/[0.05]">
                     {globalResults.map((team) => (
                       <button
                         key={team.id}
@@ -1201,14 +1309,14 @@ export default function App() {
                           setActiveTab('scores');
                           setActiveTeam({ id: team.id, name: team.name, logo: team.logo });
                         }}
-                        className="w-full px-4 py-3 flex items-center gap-3 hover:bg-white/[0.05] text-left cursor-pointer"
+                        className="w-full px-4 py-3 flex items-center gap-3 hover:bg-blue-50/70 dark:hover:bg-white/[0.05] text-left cursor-pointer"
                       >
                         <TeamCrest src={team.logo} name={team.name} abbreviation={team.name.slice(0, 3)} size="sm" />
                         <div className="min-w-0 flex-1">
-                          <div className="text-[13.5px] font-bold text-white truncate">{team.name}</div>
-                          <div className="text-[11.5px] text-[#8E94A0] truncate">{team.subtitle}</div>
+                          <div className="text-[13.5px] font-bold text-slate-900 dark:text-white truncate">{team.name}</div>
+                          <div className="text-[11.5px] text-slate-500 dark:text-[#8E94A0] truncate">{team.subtitle}</div>
                         </div>
-                        <span className="text-[11.5px] font-bold text-[#8DA2FF] shrink-0">Schedule →</span>
+                        <span className="text-[11.5px] font-bold text-blue-600 dark:text-[#8DA2FF] shrink-0">Schedule →</span>
                       </button>
                     ))}
                   </div>
@@ -1235,7 +1343,9 @@ export default function App() {
                   setActiveTab(item.id);
                 }}
                 className={`py-1 whitespace-nowrap cursor-pointer transition-colors ${
-                  activeTab === item.id ? 'text-[#8DA2FF]' : 'text-[#8E94A0] hover:text-white'
+                  activeTab === item.id
+                    ? 'text-blue-600 dark:text-[#8DA2FF]'
+                    : 'text-slate-600 dark:text-[#8E94A0] hover:text-slate-900 dark:hover:text-white'
                 }`}
               >
                 {item.label}
@@ -1254,8 +1364,8 @@ export default function App() {
               aria-label="Open followed matches and messages"
               className={`relative w-11 h-11 rounded-full inline-flex items-center justify-center border transition-colors cursor-pointer ${
                 activeTab === 'alerts'
-                  ? 'bg-[#5C7CFA] border-[#8DA2FF] text-white'
-                  : 'bg-[#15171A] border-white/[0.1] text-white/90 hover:border-[#758EFF]'
+                  ? 'bg-blue-600 dark:bg-[#5C7CFA] border-blue-500 dark:border-[#8DA2FF] text-white'
+                  : 'bg-blue-50 dark:bg-[#15171A] border-blue-200 dark:border-white/[0.1] text-blue-900 dark:text-white/90 hover:border-blue-500 dark:hover:border-[#758EFF]'
               }`}
             >
               <Bell className="w-5 h-5" />
@@ -1273,15 +1383,19 @@ export default function App() {
                 setActiveTab('profile');
               }}
               aria-label="Open profile and settings"
-              className={`w-11 h-11 rounded-full inline-flex items-center justify-center border transition-colors cursor-pointer ${
+              className={`w-11 h-11 rounded-full inline-flex items-center justify-center border overflow-hidden transition-colors cursor-pointer ${
                 activeTab === 'profile'
-                  ? 'bg-[#5C7CFA] border-[#8DA2FF] text-white'
+                  ? 'bg-blue-600 dark:bg-[#5C7CFA] border-blue-500 dark:border-[#8DA2FF] text-white'
                   : user
-                    ? 'bg-[#5C7CFA]/85 border-[#758EFF]/60 text-white hover:bg-[#5C7CFA]'
-                    : 'bg-[#15171A] border-white/[0.12] text-white/90 hover:border-[#758EFF]'
+                    ? 'bg-blue-600/90 dark:bg-[#5C7CFA]/85 border-blue-400 dark:border-[#758EFF]/60 text-white hover:bg-blue-700'
+                    : 'bg-blue-50 dark:bg-[#15171A] border-blue-200 dark:border-white/[0.12] text-blue-900 dark:text-white/90 hover:border-blue-500 dark:hover:border-[#758EFF]'
               }`}
             >
-              {user ? (
+              {personalProfile.avatarDataUrl ? (
+                <img src={personalProfile.avatarDataUrl} alt="Profile" className="w-full h-full object-cover" />
+              ) : personalProfile.displayName ? (
+                <span className="font-bold text-[13px] uppercase">{personalProfile.displayName.slice(0, 2)}</span>
+              ) : user ? (
                 <span className="font-bold text-[13px] uppercase">{user.username.slice(0, 2)}</span>
               ) : (
                 <User className="w-5 h-5" />
@@ -1338,6 +1452,12 @@ export default function App() {
             inAppPopupEnabled={inAppPopupEnabled}
             phonePushEnabled={phonePushEnabled}
             browserPermission={browserPermission}
+            themeMode={themeMode}
+            personalProfile={personalProfile}
+            onChangeTheme={handleChangeTheme}
+            onUpdateProfile={handleUpdateProfile}
+            onSecurityConfigChange={(cfg) => setSecurityConfig(cfg)}
+            onResetEverything={handleResetEverything}
             onBack={() => setActiveTab('scores')}
             onOpenAuth={() => setActiveTab('auth')}
             onOpenSlips={() => setActiveTab('slips')}
@@ -1437,7 +1557,7 @@ export default function App() {
                       setActiveLeagueView(null);
                       fetchMatches(dateCompact);
                     }}
-                    className="inline-flex items-center gap-2 h-11 px-4 rounded-full bg-[#15171A] border border-white/[0.08] text-[14px] font-bold text-white hover:border-[#758EFF] cursor-pointer"
+                    className="inline-flex items-center gap-2 h-11 px-4 rounded-full bg-white dark:bg-[#15171A] border border-blue-200 dark:border-white/[0.08] text-[14px] font-bold text-slate-900 dark:text-white hover:border-blue-500 dark:hover:border-[#758EFF] cursor-pointer"
                   >
                     <ArrowLeft className="w-4.5 h-4.5" />
                     <span>All Matches</span>
@@ -1445,12 +1565,14 @@ export default function App() {
                 )}
 
                 {/* MATCHES | LEAGUES Segmented Pill Switch */}
-                <div className="bg-[#15171A] border border-white/[0.06] rounded-full p-1.5 grid grid-cols-2">
+                <div className="bg-white dark:bg-[#15171A] border border-blue-200 dark:border-white/[0.06] rounded-full p-1.5 grid grid-cols-2 shadow-sm">
                   <button
                     type="button"
                     onClick={() => setMainMode('matches')}
                     className={`h-12 rounded-full text-[14px] font-extrabold tracking-wide transition-all cursor-pointer ${
-                      mainMode === 'matches' ? 'bg-white text-black shadow-sm' : 'text-[#8E94A0] hover:text-white'
+                      mainMode === 'matches'
+                        ? 'bg-blue-600 dark:bg-white text-white dark:text-black shadow-sm'
+                        : 'text-slate-600 dark:text-[#8E94A0] hover:text-slate-900 dark:hover:text-white'
                     }`}
                   >
                     MATCHES
@@ -1459,7 +1581,9 @@ export default function App() {
                     type="button"
                     onClick={() => setMainMode('leagues')}
                     className={`h-12 rounded-full text-[14px] font-extrabold tracking-wide transition-all cursor-pointer ${
-                      mainMode === 'leagues' ? 'bg-white text-black shadow-sm' : 'text-[#8E94A0] hover:text-white'
+                      mainMode === 'leagues'
+                        ? 'bg-blue-600 dark:bg-white text-white dark:text-black shadow-sm'
+                        : 'text-slate-600 dark:text-[#8E94A0] hover:text-slate-900 dark:hover:text-white'
                     }`}
                   >
                     LEAGUES
@@ -1473,8 +1597,8 @@ export default function App() {
                     onClick={() => setFilterDrawerOpen((prev) => !prev)}
                     className={`h-11 px-4 rounded-full border text-[14px] font-bold inline-flex items-center gap-2 shrink-0 cursor-pointer transition-colors ${
                       filterDrawerOpen || filter === 'upcoming' || filter === 'finished' || filter === 'pinned'
-                        ? 'bg-[#1F232A] border-[#8DA2FF] text-[#8DA2FF]'
-                        : 'bg-[#15171A] border-white/[0.12] text-white'
+                        ? 'bg-blue-50 dark:bg-[#1F232A] border-blue-500 dark:border-[#8DA2FF] text-blue-700 dark:text-[#8DA2FF]'
+                        : 'bg-white dark:bg-[#15171A] border-blue-200 dark:border-white/[0.12] text-slate-800 dark:text-white'
                     }`}
                   >
                     <SlidersHorizontal className="w-4 h-4" />
@@ -1486,16 +1610,16 @@ export default function App() {
                     onClick={() => setFilter((curr) => (curr === 'live' ? 'all' : 'live'))}
                     className={`h-11 px-4 rounded-full border text-[14px] font-bold inline-flex items-center gap-2 shrink-0 cursor-pointer transition-all ${
                       filter === 'live'
-                        ? 'bg-[#F04438]/20 border-[#F04438] text-[#F97066]'
-                        : 'bg-[#15171A] border-[#F04438]/80 text-[#F04438]'
+                        ? 'bg-[#F04438]/15 dark:bg-[#F04438]/20 border-[#F04438] text-red-700 dark:text-[#F97066]'
+                        : 'bg-white dark:bg-[#15171A] border-red-300 dark:border-[#F04438]/80 text-red-600 dark:text-[#F04438]'
                     }`}
                   >
                     <span>Live</span>
-                    <span className="w-2.5 h-2.5 rounded-full border-[1.5px] border-[#F04438] inline-block" />
+                    <span className="w-2.5 h-2.5 rounded-full border-[1.5px] border-red-600 dark:border-[#F04438] inline-block" />
                     {liveCount > 0 && <span className="font-mono-num text-[13px]">{liveCount}</span>}
                   </button>
 
-                  <div className="flex-1 min-w-[168px] h-11 rounded-full bg-[#15171A] border border-white/[0.08] flex items-center justify-between px-1.5">
+                  <div className="flex-1 min-w-[168px] h-11 rounded-full bg-white dark:bg-[#15171A] border border-blue-200 dark:border-white/[0.08] flex items-center justify-between px-1.5 shadow-sm">
                     <button
                       type="button"
                       aria-label="Previous day"
@@ -1504,11 +1628,11 @@ export default function App() {
                         setActiveTeam(null);
                         setSelectedDate((d) => addDays(d, -1));
                       }}
-                      className="w-9 h-9 rounded-full inline-flex items-center justify-center text-[#8DA2FF] hover:bg-white/[0.08] cursor-pointer"
+                      className="w-9 h-9 rounded-full inline-flex items-center justify-center text-blue-600 dark:text-[#8DA2FF] hover:bg-blue-50 dark:hover:bg-white/[0.08] cursor-pointer"
                     >
                       <ChevronLeft className="w-5 h-5" />
                     </button>
-                    <span className="text-[14px] font-bold text-[#8DA2FF] truncate px-1">
+                    <span className="text-[14px] font-bold text-blue-700 dark:text-[#8DA2FF] truncate px-1">
                       {activeLeagueView ? activeLeagueView.name : getRelativeLabel(selectedDate)}
                     </span>
                     <button
@@ -1519,7 +1643,7 @@ export default function App() {
                         setActiveTeam(null);
                         setSelectedDate((d) => addDays(d, 1));
                       }}
-                      className="w-9 h-9 rounded-full inline-flex items-center justify-center text-[#8DA2FF] hover:bg-white/[0.08] cursor-pointer"
+                      className="w-9 h-9 rounded-full inline-flex items-center justify-center text-blue-600 dark:text-[#8DA2FF] hover:bg-blue-50 dark:hover:bg-white/[0.08] cursor-pointer"
                     >
                       <ChevronRight className="w-5 h-5" />
                     </button>
@@ -1533,7 +1657,7 @@ export default function App() {
                       if (activeLeagueView) loadPopularLeagueFixtures(activeLeagueView.slug, activeLeagueView.name);
                       else fetchMatches(dateCompact);
                     }}
-                    className="w-11 h-11 rounded-full bg-[#15171A] border border-white/[0.08] inline-flex items-center justify-center text-[#8E94A0] hover:text-white shrink-0 cursor-pointer"
+                    className="w-11 h-11 rounded-full bg-white dark:bg-[#15171A] border border-blue-200 dark:border-white/[0.08] inline-flex items-center justify-center text-blue-700 dark:text-[#8E94A0] hover:text-blue-900 dark:hover:text-white shrink-0 cursor-pointer"
                   >
                     <RefreshCw className={`w-4.5 h-4.5 ${loading ? 'animate-spin' : ''}`} />
                   </button>
@@ -1541,7 +1665,7 @@ export default function App() {
 
                 {/* Expandable Quick Filter Pills */}
                 {filterDrawerOpen && (
-                  <div className="bg-[#15171A] border border-white/[0.08] rounded-2xl p-3 flex flex-wrap items-center gap-2">
+                  <div className="bg-white dark:bg-[#15171A] border border-blue-200 dark:border-white/[0.08] rounded-2xl p-3 flex flex-wrap items-center gap-2 shadow-sm">
                     {([
                       { id: 'all', label: `All (${matches.length})` },
                       { id: 'upcoming', label: 'Upcoming' },
@@ -1553,7 +1677,9 @@ export default function App() {
                         type="button"
                         onClick={() => setFilter(t.id)}
                         className={`px-4 py-2.5 rounded-full text-[13px] font-bold whitespace-nowrap cursor-pointer ${
-                          filter === t.id ? 'bg-white text-black' : 'bg-[#0B0C0E] text-[#B8BDC7] hover:text-white'
+                          filter === t.id
+                            ? 'bg-blue-600 dark:bg-white text-white dark:text-black'
+                            : 'bg-blue-50 dark:bg-[#0B0C0E] text-slate-700 dark:text-[#B8BDC7] hover:text-slate-900 dark:hover:text-white'
                         }`}
                       >
                         {t.label}
@@ -1577,89 +1703,89 @@ export default function App() {
                   />
                 ) : mainMode === 'leagues' ? (
                   <div className="space-y-4">
-                    <div className="bg-[#15171A] border border-white/[0.06] rounded-3xl overflow-hidden">
-                      <div className="px-5 py-3.5 border-b border-white/[0.06] flex items-center gap-2.5">
-                        <Flame className="w-4.5 h-4.5 text-white" />
-                        <span className="text-[15.5px] font-bold text-white">Popular Leagues</span>
+                    <div className="bg-white dark:bg-[#15171A] border border-blue-200 dark:border-white/[0.06] rounded-3xl overflow-hidden shadow-sm">
+                      <div className="px-5 py-3.5 border-b border-blue-100 dark:border-white/[0.06] flex items-center gap-2.5">
+                        <Flame className="w-4.5 h-4.5 text-blue-600 dark:text-white" />
+                        <span className="text-[15.5px] font-bold text-slate-900 dark:text-white">Popular Leagues</span>
                       </div>
-                      <div className="divide-y divide-white/[0.05]">
+                      <div className="divide-y divide-blue-100 dark:divide-white/[0.05]">
                         {POPULAR_LEAGUES.map((lg) => (
                           <button
                             key={lg.slug}
                             type="button"
                             onClick={() => loadPopularLeagueFixtures(lg.slug, lg.name)}
-                            className="w-full px-5 py-3.5 flex items-center justify-between text-left hover:bg-white/[0.03] cursor-pointer"
+                            className="w-full px-5 py-3.5 flex items-center justify-between text-left hover:bg-blue-50/70 dark:hover:bg-white/[0.03] cursor-pointer"
                           >
-                            <span className="text-[14px] font-semibold text-white">{lg.name}</span>
-                            <ChevronRight className="w-4 h-4 text-[#6B7280]" />
+                            <span className="text-[14px] font-semibold text-slate-900 dark:text-white">{lg.name}</span>
+                            <ChevronRight className="w-4 h-4 text-blue-400 dark:text-[#6B7280]" />
                           </button>
                         ))}
                       </div>
                     </div>
 
-                    <div className="bg-[#15171A] border border-white/[0.06] rounded-3xl overflow-hidden">
-                      <div className="px-5 py-3.5 border-b border-white/[0.06] flex items-center gap-2.5">
-                        <Globe className="w-4.5 h-4.5 text-[#8DA2FF]" />
-                        <span className="text-[15.5px] font-bold text-white">
+                    <div className="bg-white dark:bg-[#15171A] border border-blue-200 dark:border-white/[0.06] rounded-3xl overflow-hidden shadow-sm">
+                      <div className="px-5 py-3.5 border-b border-blue-100 dark:border-white/[0.06] flex items-center gap-2.5">
+                        <Globe className="w-4.5 h-4.5 text-blue-600 dark:text-[#8DA2FF]" />
+                        <span className="text-[15.5px] font-bold text-slate-900 dark:text-white">
                           All Countries ({ALL_COUNTRY_LEAGUES.length})
                         </span>
                       </div>
-                      <div className="p-3.5 border-b border-white/[0.06]">
+                      <div className="p-3.5 border-b border-blue-100 dark:border-white/[0.06]">
                         <input
                           type="search"
                           value={countryFilterQuery}
                           onChange={(e) => setCountryFilterQuery(e.target.value)}
                           placeholder="Filter country or league…"
-                          className="w-full h-11 px-4 rounded-full bg-[#0B0C0E] border border-white/[0.08] text-[13.5px] text-white placeholder:text-[#5C626E] focus:outline-none focus:border-[#758EFF]"
+                          className="w-full h-11 px-4 rounded-full bg-blue-50/70 dark:bg-[#0B0C0E] border border-blue-200 dark:border-white/[0.08] text-[13.5px] text-slate-900 dark:text-white placeholder:text-slate-500 dark:placeholder:text-[#5C626E] focus:outline-none focus:border-blue-500 dark:focus:border-[#758EFF]"
                         />
                       </div>
-                      <div className="divide-y divide-white/[0.05] max-h-[420px] overflow-y-auto">
+                      <div className="divide-y divide-blue-100 dark:divide-white/[0.05] max-h-[420px] overflow-y-auto">
                         {filteredDirectoryLeagues.map((lg) => (
                           <button
                             key={lg.slug}
                             type="button"
                             onClick={() => loadPopularLeagueFixtures(lg.slug, lg.name)}
-                            className="w-full px-5 py-3 flex items-center justify-between gap-2 text-left hover:bg-white/[0.03] cursor-pointer"
+                            className="w-full px-5 py-3 flex items-center justify-between gap-2 text-left hover:bg-blue-50/70 dark:hover:bg-white/[0.03] cursor-pointer"
                           >
                             <div className="min-w-0 truncate">
-                              <span className="text-[13.5px] font-bold text-white">{lg.country}</span>
-                              <span className="text-[13px] text-[#8E94A0] ml-2">{lg.name}</span>
+                              <span className="text-[13.5px] font-bold text-slate-900 dark:text-white">{lg.country}</span>
+                              <span className="text-[13px] text-slate-600 dark:text-[#8E94A0] ml-2">{lg.name}</span>
                             </div>
-                            <ChevronRight className="w-4 h-4 text-[#6B7280] shrink-0" />
+                            <ChevronRight className="w-4 h-4 text-blue-400 dark:text-[#6B7280] shrink-0" />
                           </button>
                         ))}
                       </div>
                     </div>
                   </div>
                 ) : loading ? (
-                  <div className="bg-[#15171A] border border-white/[0.06] rounded-3xl overflow-hidden divide-y divide-white/[0.05]">
+                  <div className="bg-white dark:bg-[#15171A] border border-blue-200 dark:border-white/[0.06] rounded-3xl overflow-hidden divide-y divide-blue-100 dark:divide-white/[0.05] shadow-sm">
                     {Array.from({ length: 7 }).map((_, i) => (
                       <div key={i} className="h-[72px] px-4 flex items-center gap-3.5 animate-pulse">
-                        <div className="w-12 h-4 bg-white/[0.07] rounded" />
+                        <div className="w-12 h-4 bg-blue-100 dark:bg-white/[0.07] rounded" />
                         <div className="flex-1 space-y-2.5">
-                          <div className="w-32 h-3 bg-white/[0.07] rounded" />
-                          <div className="w-28 h-3 bg-white/[0.07] rounded" />
+                          <div className="w-32 h-3 bg-blue-100 dark:bg-white/[0.07] rounded" />
+                          <div className="w-28 h-3 bg-blue-100 dark:bg-white/[0.07] rounded" />
                         </div>
-                        <div className="w-10 h-10 rounded-full bg-white/[0.07]" />
+                        <div className="w-10 h-10 rounded-full bg-blue-100 dark:bg-white/[0.07]" />
                       </div>
                     ))}
                   </div>
                 ) : error ? (
-                  <div className="bg-[#15171A] border border-white/[0.06] rounded-3xl p-10 text-center space-y-4">
-                    <p className="text-[13.5px] text-[#B8BDC7]">{error}</p>
+                  <div className="bg-white dark:bg-[#15171A] border border-blue-200 dark:border-white/[0.06] rounded-3xl p-10 text-center space-y-4 shadow-sm">
+                    <p className="text-[13.5px] text-slate-600 dark:text-[#B8BDC7]">{error}</p>
                     <button
                       type="button"
                       onClick={() => fetchMatches(dateCompact)}
-                      className="h-10 px-6 rounded-full bg-white text-black text-[13px] font-bold cursor-pointer"
+                      className="h-10 px-6 rounded-full bg-blue-600 dark:bg-white text-white dark:text-black text-[13px] font-bold cursor-pointer"
                     >
                       Retry
                     </button>
                   </div>
                 ) : groupedLeagues.length === 0 ? (
-                  <div className="bg-[#15171A] border border-white/[0.06] rounded-3xl p-10 text-center space-y-3">
-                    <Star className="w-7 h-7 text-[#3D424D] mx-auto" />
-                    <p className="text-[14.5px] font-bold text-white">No matches in this view</p>
-                    <p className="text-[12.5px] text-[#8E94A0]">
+                  <div className="bg-white dark:bg-[#15171A] border border-blue-200 dark:border-white/[0.06] rounded-3xl p-10 text-center space-y-3 shadow-sm">
+                    <Star className="w-7 h-7 text-blue-300 dark:text-[#3D424D] mx-auto" />
+                    <p className="text-[14.5px] font-bold text-slate-900 dark:text-white">No matches in this view</p>
+                    <p className="text-[12.5px] text-slate-600 dark:text-[#8E94A0]">
                       Try another date or search any club above (e.g. PSG).
                     </p>
                     <button
@@ -1669,7 +1795,7 @@ export default function App() {
                         setSelectedLeague('all');
                         setSearchQuery('');
                       }}
-                      className="h-10 px-5 rounded-full bg-white text-black text-[12.5px] font-bold cursor-pointer"
+                      className="h-10 px-5 rounded-full bg-blue-600 dark:bg-white text-white dark:text-black text-[12.5px] font-bold cursor-pointer"
                     >
                       Reset Filters
                     </button>
@@ -1689,15 +1815,15 @@ export default function App() {
                       />
                     )}
 
-                    <div className="bg-[#15171A] border border-white/[0.06] rounded-3xl overflow-hidden">
-                      <div className="px-5 py-4 border-b border-white/[0.06] flex items-center justify-between">
+                    <div className="bg-white dark:bg-[#15171A] border border-blue-200 dark:border-white/[0.06] rounded-3xl overflow-hidden shadow-sm">
+                      <div className="px-5 py-4 border-b border-blue-100 dark:border-white/[0.06] flex items-center justify-between">
                         <div className="flex items-center gap-2.5">
-                          <Flame className="w-5 h-5 text-white" />
-                          <span className="text-[18px] font-bold text-white">
+                          <Flame className="w-5 h-5 text-blue-600 dark:text-white" />
+                          <span className="text-[18px] font-bold text-slate-900 dark:text-white">
                             {activeLeagueView ? activeLeagueView.name : 'Trending matches'}
                           </span>
                         </div>
-                        <span className="w-8 h-8 rounded-full bg-white/[0.08] text-[13px] font-bold font-mono-num flex items-center justify-center text-white">
+                        <span className="w-8 h-8 rounded-full bg-blue-50 dark:bg-white/[0.08] text-[13px] font-bold font-mono-num flex items-center justify-center text-blue-700 dark:text-white">
                           {filteredMatches.length}
                         </span>
                       </div>
@@ -1705,21 +1831,21 @@ export default function App() {
                       {groupedLeagues.map((group) => {
                         const collapsed = collapsedLeagues.has(group.name);
                         return (
-                          <div key={group.name} className="border-b border-white/[0.06] last:border-b-0">
+                          <div key={group.name} className="border-b border-blue-100 dark:border-white/[0.06] last:border-b-0">
                             <button
                               type="button"
                               onClick={() => toggleLeagueAccordion(group.name)}
-                              className="w-full px-5 py-3.5 bg-[#1A1D23] flex items-center justify-between gap-2 text-left hover:bg-[#1F232B] cursor-pointer"
+                              className="w-full px-5 py-3.5 bg-blue-50/80 dark:bg-[#1A1D23] flex items-center justify-between gap-2 text-left hover:bg-blue-100/70 dark:hover:bg-[#1F232B] cursor-pointer"
                             >
                               <div className="min-w-0 truncate">
-                                <div className="text-[15px] font-bold text-white truncate leading-snug">
+                                <div className="text-[15px] font-bold text-slate-900 dark:text-white truncate leading-snug">
                                   {group.name}
                                 </div>
-                                <div className="text-[12.5px] text-[#8E94A0] truncate">
+                                <div className="text-[12.5px] text-slate-600 dark:text-[#8E94A0] truncate">
                                   {group.country} · {group.items.length}
                                 </div>
                               </div>
-                              <span className="w-9 h-9 rounded-full border border-[#2C2F36] inline-flex items-center justify-center text-[#8E94A0] shrink-0">
+                              <span className="w-9 h-9 rounded-full border border-blue-200 dark:border-[#2C2F36] inline-flex items-center justify-center text-blue-700 dark:text-[#8E94A0] shrink-0">
                                 {collapsed ? <ChevronDown className="w-4.5 h-4.5" /> : <ChevronUp className="w-4.5 h-4.5" />}
                               </span>
                             </button>
@@ -1765,9 +1891,9 @@ export default function App() {
                     onOpenTeam={(id, name, logo) => setActiveTeam({ id, name, logo })}
                   />
                 ) : (
-                  <div className="bg-[#15171A] border border-white/[0.06] rounded-3xl p-10 text-center">
-                    <p className="text-[14.5px] font-bold text-white">Tap any match</p>
-                    <p className="text-[12.5px] text-[#8E94A0] mt-1.5">
+                  <div className="bg-white dark:bg-[#15171A] border border-blue-200 dark:border-white/[0.06] rounded-3xl p-10 text-center shadow-sm">
+                    <p className="text-[14.5px] font-bold text-slate-900 dark:text-white">Tap any match</p>
+                    <p className="text-[12.5px] text-slate-600 dark:text-[#8E94A0] mt-1.5">
                       Live odds, Who Will Win vote, and 5-engine 1H/2H/FT predictions.
                     </p>
                   </div>
@@ -1782,7 +1908,7 @@ export default function App() {
 
       {/* Mobile Full-Screen Match Detail Page */}
       {mobileDrawerOpen && selectedMatch && selectedPrediction && (
-        <div className="fixed inset-0 z-50 lg:hidden bg-[#000000] overflow-y-auto overscroll-contain">
+        <div className="fixed inset-0 z-50 lg:hidden bg-[#EAF2FF] dark:bg-[#000000] overflow-y-auto overscroll-contain">
           <MatchDetailPanel
             match={selectedMatch}
             prediction={selectedPrediction}
@@ -1808,7 +1934,7 @@ export default function App() {
       {/* Floating Pill Bottom Navigation Dock */}
       <nav
         aria-label="Primary mobile navigation"
-        className="lg:hidden fixed bottom-3 left-3 right-3 z-40 h-[70px] rounded-full bg-[#181A1F]/95 backdrop-blur-xl border border-white/[0.1] shadow-[0_12px_36px_rgba(0,0,0,0.85)] grid grid-cols-4 px-2"
+        className="lg:hidden fixed bottom-3 left-3 right-3 z-40 h-[70px] rounded-full bg-white/95 dark:bg-[#181A1F]/95 backdrop-blur-xl border border-blue-200 dark:border-white/[0.1] shadow-[0_12px_36px_rgba(37,99,235,0.18)] dark:shadow-[0_12px_36px_rgba(0,0,0,0.85)] grid grid-cols-4 px-2"
       >
         {([
           { id: 'scores', label: 'Football', Icon: Activity },
@@ -1826,7 +1952,7 @@ export default function App() {
                 setActiveTab(id);
               }}
               className={`relative flex flex-col items-center justify-center gap-1 rounded-full text-[12px] font-bold transition-colors cursor-pointer ${
-                active ? 'text-[#8DA2FF]' : 'text-[#8E94A0]'
+                active ? 'text-blue-600 dark:text-[#8DA2FF]' : 'text-slate-500 dark:text-[#8E94A0]'
               }`}
             >
               <Icon className="w-[21px] h-[21px]" />
