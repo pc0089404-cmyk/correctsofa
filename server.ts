@@ -556,7 +556,12 @@ async function startServer() {
         /^https:\/\/[a-z0-9.-]+\.run\.app$/i.test(origin);
 
       if (isAllowedApkOrigin) {
-        res.setHeader('Access-Control-Allow-Origin', origin && origin !== 'null' ? origin : '*');
+        if (origin && origin !== 'null') {
+          res.setHeader('Access-Control-Allow-Origin', origin);
+          res.setHeader('Access-Control-Allow-Credentials', 'true');
+        } else {
+          res.setHeader('Access-Control-Allow-Origin', '*');
+        }
         res.setHeader('Vary', 'Origin');
         res.setHeader('Access-Control-Allow-Methods', 'GET, POST, DELETE, OPTIONS');
         res.setHeader('Access-Control-Allow-Headers', 'Content-Type, Authorization, X-Access-Token');

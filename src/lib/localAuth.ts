@@ -21,16 +21,35 @@ export interface AuthSession {
   token: string;
 }
 
+export function fetchWithTimeout(
+  input: RequestInfo | URL,
+  init: RequestInit = {},
+  timeoutMs = 9000
+): Promise<Response> {
+  if (typeof AbortController === 'undefined') {
+    return fetch(input, init);
+  }
+  const controller = new AbortController();
+  const timer = window.setTimeout(() => controller.abort(), timeoutMs);
+  return fetch(input, { ...init, signal: init.signal || controller.signal }).finally(() => {
+    window.clearTimeout(timer);
+  });
+}
+
 export async function safeFetchJson<T = Record<string, unknown>>(
   input: RequestInfo | URL,
   init?: RequestInit
 ): Promise<{ ok: boolean; status: number; isJson: boolean; data: T | null }> {
   try {
-    const res = await fetch(input, {
-      cache: 'no-store',
-      credentials: 'include',
-      ...init,
-    });
+    const res = await fetchWithTimeout(
+      input,
+      {
+        cache: 'no-store',
+        credentials: 'same-origin',
+        ...init,
+      },
+      10000
+    );
     const raw = await res.text();
     try {
       const parsed = JSON.parse(raw) as T;

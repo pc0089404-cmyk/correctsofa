@@ -1,4 +1,4 @@
-export type AppThemeMode = 'dark' | 'light';
+export type AppThemeMode = 'dark';
 
 export interface PersonalProfilePrefs {
   displayName: string;
@@ -11,30 +11,25 @@ const PROFILE_PREFS_KEY = 'correctsofa-profile-prefs';
 
 export function loadThemeMode(): AppThemeMode {
   try {
-    const raw = window.localStorage.getItem(THEME_STORAGE_KEY);
-    return raw === 'light' ? 'light' : 'dark';
-  } catch {
-    return 'dark';
-  }
-}
-
-export function saveThemeMode(mode: AppThemeMode): void {
-  try {
-    window.localStorage.setItem(THEME_STORAGE_KEY, mode);
+    window.localStorage.removeItem(THEME_STORAGE_KEY);
   } catch {
     // ignore
   }
-  applyThemeMode(mode);
+  return 'dark';
 }
 
-export function applyThemeMode(mode: AppThemeMode): void {
-  if (typeof document === 'undefined') return;
-  const root = document.documentElement;
-  if (mode === 'dark') {
-    root.classList.add('dark');
-  } else {
-    root.classList.remove('dark');
+export function saveThemeMode(_mode: AppThemeMode): void {
+  try {
+    window.localStorage.removeItem(THEME_STORAGE_KEY);
+  } catch {
+    // ignore
   }
+  applyThemeMode('dark');
+}
+
+export function applyThemeMode(_mode: AppThemeMode): void {
+  if (typeof document === 'undefined') return;
+  document.documentElement.classList.add('dark');
 }
 
 export function loadPersonalProfile(): PersonalProfilePrefs {

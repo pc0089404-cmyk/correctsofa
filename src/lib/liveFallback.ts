@@ -10,7 +10,7 @@ import {
   WebsiteVote,
 } from '../types';
 import { computeMatchPrediction } from './predictions';
-import { safeFetchJson } from './localAuth';
+import { fetchWithTimeout, safeFetchJson } from './localAuth';
 
 const ESPN_LEAGUE_NAME_MAP: Record<string, { slug: string; name: string; country: string }> = {
   '23': { slug: 'eng.1', name: 'Premier League', country: 'England' },
@@ -225,73 +225,148 @@ function sortMatchesList(list: MatchItem[]): MatchItem[] {
   });
 }
 
+function safeNormalizeEvents(
+  rawEvents: Record<string, any>[],
+  fallbackLeague?: { slug: string; name: string; country: string }
+): MatchItem[] {
+  const out: MatchItem[] = [];
+  for (const ev of rawEvents) {
+    try {
+      if (ev && typeof ev === 'object') {
+        out.push(normalizeEspnEventClient(ev, fallbackLeague));
+      }
+    } catch {
+      // Skip malformed event instead of failing the entire feed
+    }
+  }
+  return out;
+}
+
 export async function fetchMatchesWithFallback(dateCompact: string): Promise<{ matches: MatchItem[]; error?: string }> {
-  const serverRes = await safeFetchJson<{ matches?: MatchItem[]; error?: string }>(
-    `/api/matches?date=${encodeURIComponent(dateCompact)}&league=all`
-  );
-  if (serverRes.isJson && serverRes.ok && Array.isArray(serverRes.data?.matches)) {
-    return { matches: serverRes.data.matches };
+  const apiUrl = `/api/matches?date=${encodeURIComponent(dateCompact)}&league=all`;
+
+  // 1) Primary server feed (with 1 fast retry in case of momentary proxy/restart hiccup)
+  for (let attempt = 0; attempt < 2; attempt++) {
+    const serverRes = await safeFetchJson<{ matches?: MatchItem[]; error?: string }>(apiUrl);
+    if (serverRes.isJson && serverRes.ok && Array.isArray(serverRes.data?.matches)) {
+      return { matches: serverRes.data.matches };
+    }
+    if (attempt === 0) {
+      await new Promise((r) => window.setTimeout(r, 450));
+    }
   }
 
-  // Direct CORS fallback via ESPN live soccer scoreboard
-  try {
-    const res = await fetch(
-      `https://site.api.espn.com/apis/site/v2/sports/soccer/all/scoreboard?dates=${encodeURIComponent(dateCompact)}&limit=500`,
-      { cache: 'no-store' }
-    );
-    if (!res.ok) {
-      return { matches: [], error: serverRes.data?.error || 'Could not load football fixtures.' };
-    }
-    const json = (await res.json()) as { events?: Record<string, any>[] };
-    const rawEvents = Array.isArray(json.events) ? json.events : [];
-    const normalized = rawEvents.map((ev) => normalizeEspnEventClient(ev));
+  // 2) Direct CORS fallback via ESPN live soccer scoreboard (portable AbortController, no credentials)
+  const fallbackUrls = [
+    `https://site.api.espn.com/apis/site/v2/sports/soccer/all/scoreboard?dates=${encodeURIComponent(dateCompact)}&limit=500`,
+    `https://site.api.espn.com/apis/site/v2/sports/soccer/all/scoreboard?limit=200`,
+  ];
 
-    // Reconcile overdue 'pre' fixtures directly via ESPN summary endpoint (capped & fast)
-    const nowMs = Date.now();
-    const overdue = normalized
-      .filter((m) => {
-        if (m.state !== 'pre' || !m.date) return false;
-        const kick = new Date(m.date).getTime();
-        return Number.isFinite(kick) && kick < nowMs - 4 * 60_000;
-      })
-      .slice(0, 5);
+  let lastError = 'Unable to reach live football feed.';
+  for (const url of fallbackUrls) {
+    try {
+      const res = await fetchWithTimeout(url, { cache: 'no-store' }, 9000);
+      if (!res.ok) {
+        lastError = 'Could not load football fixtures.';
+        continue;
+      }
+      const json = (await res.json()) as { events?: Record<string, any>[] };
+      const rawEvents = Array.isArray(json?.events) ? json.events : [];
+      const normalized = safeNormalizeEvents(rawEvents);
 
-    if (overdue.length > 0) {
-      const reconcileTask = Promise.all(
-        overdue.map(async (m) => {
-          try {
-            const sr = await fetch(
-              `https://site.api.espn.com/apis/site/v2/sports/soccer/all/summary?event=${encodeURIComponent(m.id)}`,
-              { cache: 'no-store', signal: AbortSignal.timeout(900) }
-            );
-            if (!sr.ok) return;
-            const sj = (await sr.json()) as { header?: { competitions?: Array<Record<string, any>> } };
-            const comp = sj?.header?.competitions?.[0];
-            const st = comp?.status?.type;
-            if (!st) return;
-            const nextState = String(st.state || 'pre');
-            const statusName = String(st.name || '');
-            const isStopped = /POSTPONED|CANCELED|CANCELLED|ABANDONED|FORFEIT/i.test(statusName);
-            if (nextState === 'in' || nextState === 'post' || isStopped) {
-              m.state = nextState === 'in' ? 'in' : 'post';
-              m.statusName = statusName;
-              m.statusDetail = String(st.detail || m.statusDetail);
-              m.shortDetail = String(st.shortDetail || m.shortDetail);
-              m.displayClock = String(comp?.status?.displayClock || m.displayClock);
-              m.period = Number(comp?.status?.period || m.period);
-            }
-          } catch {
-            // keep existing
-          }
+      // Reconcile overdue 'pre' fixtures directly via ESPN summary endpoint (portable timeout)
+      const nowMs = Date.now();
+      const overdue = normalized
+        .filter((m) => {
+          if (m.state !== 'pre' || !m.date) return false;
+          const kick = new Date(m.date).getTime();
+          return Number.isFinite(kick) && kick < nowMs - 4 * 60_000;
         })
-      );
-      await Promise.race([reconcileTask, new Promise((r) => setTimeout(r, 950))]);
-    }
+        .slice(0, 5);
 
-    return { matches: sortMatchesList(normalized) };
-  } catch {
-    return { matches: [], error: 'Unable to reach live football feed.' };
+      if (overdue.length > 0) {
+        const reconcileTask = Promise.all(
+          overdue.map(async (m) => {
+            try {
+              const sr = await fetchWithTimeout(
+                `https://site.api.espn.com/apis/site/v2/sports/soccer/all/summary?event=${encodeURIComponent(m.id)}`,
+                { cache: 'no-store' },
+                1500
+              );
+              if (!sr.ok) return;
+              const sj = (await sr.json()) as { header?: { competitions?: Array<Record<string, any>> } };
+              const comp = sj?.header?.competitions?.[0];
+              const st = comp?.status?.type;
+              if (!st) return;
+              const nextState = String(st.state || 'pre');
+              const statusName = String(st.name || '');
+              const isStopped = /POSTPONED|CANCELED|CANCELLED|ABANDONED|FORFEIT/i.test(statusName);
+              if (nextState === 'in' || nextState === 'post' || isStopped) {
+                m.state = nextState === 'in' ? 'in' : 'post';
+                m.statusName = statusName;
+                m.statusDetail = String(st.detail || m.statusDetail);
+                m.shortDetail = String(st.shortDetail || m.shortDetail);
+                m.displayClock = String(comp?.status?.displayClock || m.displayClock);
+                m.period = Number(comp?.status?.period || m.period);
+              }
+            } catch {
+              // keep existing
+            }
+          })
+        );
+        await Promise.race([reconcileTask, new Promise((r) => window.setTimeout(r, 1200))]);
+      }
+
+      return { matches: sortMatchesList(normalized) };
+    } catch {
+      lastError = 'Unable to reach live football feed.';
+    }
   }
+
+  // 3) Final fallback: parallel fetch of major leagues individually
+  try {
+    const topLeagues = [
+      { slug: 'eng.1', name: 'Premier League', country: 'England' },
+      { slug: 'esp.1', name: 'LaLiga', country: 'Spain' },
+      { slug: 'ita.1', name: 'Serie A', country: 'Italy' },
+      { slug: 'ger.1', name: 'Bundesliga', country: 'Germany' },
+      { slug: 'fra.1', name: 'Ligue 1', country: 'France' },
+      { slug: 'uefa.champions', name: 'UEFA Champions League', country: 'Europe' },
+    ];
+    const settled = await Promise.allSettled(
+      topLeagues.map(async (lg) => {
+        const r = await fetchWithTimeout(
+          `https://site.api.espn.com/apis/site/v2/sports/soccer/${lg.slug}/scoreboard?dates=${encodeURIComponent(dateCompact)}`,
+          { cache: 'no-store' },
+          7000
+        );
+        if (!r.ok) return [];
+        const j = (await r.json()) as { events?: Record<string, any>[] };
+        return safeNormalizeEvents(Array.isArray(j?.events) ? j.events : [], lg);
+      })
+    );
+    const merged: MatchItem[] = [];
+    const seen = new Set<string>();
+    let anySucceeded = false;
+    for (const s of settled) {
+      if (s.status === 'fulfilled') {
+        anySucceeded = true;
+        for (const m of s.value) {
+          if (m.id && !seen.has(m.id)) {
+            seen.add(m.id);
+            merged.push(m);
+          }
+        }
+      }
+    }
+    if (anySucceeded && merged.length > 0) {
+      return { matches: sortMatchesList(merged) };
+    }
+  } catch {
+    // ignore
+  }
+
+  return { matches: [], error: lastError };
 }
 
 export async function fetchMatchSummaryWithFallback(eventId: string): Promise<MatchSummary | null> {

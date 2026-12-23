@@ -31,7 +31,7 @@ async function tryServerVerify(cleaned: string): Promise<VerifyApiResult> {
       fetch('/api/access/verify', {
         method: 'POST',
         cache: 'no-store',
-        credentials: 'include',
+        credentials: 'same-origin',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ ipCode: cleaned }),
       }),
@@ -39,7 +39,7 @@ async function tryServerVerify(cleaned: string): Promise<VerifyApiResult> {
       fetch(`/api/access/verify?ipCode=${encodeURIComponent(cleaned)}`, {
         method: 'GET',
         cache: 'no-store',
-        credentials: 'include',
+        credentials: 'same-origin',
       }),
   ];
 

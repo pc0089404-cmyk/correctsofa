@@ -64,13 +64,10 @@ import { SearchPageView } from './components/SearchPageView';
 import { AppLockScreen } from './components/AppLockScreen';
 import {
   applyThemeMode,
-  AppThemeMode,
   clearPersonalProfile,
   loadPersonalProfile,
-  loadThemeMode,
   PersonalProfilePrefs,
   savePersonalProfile,
-  saveThemeMode,
 } from './lib/profilePrefs';
 import { clearAllCustomSounds } from './lib/customSounds';
 import {
@@ -125,7 +122,7 @@ function addDays(base: Date, offset: number): Date {
 
 const TODAY_CACHE_STORAGE_KEY = 'correctsofa-today-cache-v1';
 
-function loadTodayMatchesSnapshot(todayCompact: string): MatchItem[] {
+function loadTodayMatchesSnapshot(todayCompact: string, allowStale = false): MatchItem[] {
   try {
     const raw = window.localStorage.getItem(TODAY_CACHE_STORAGE_KEY);
     if (!raw) return [];
@@ -133,8 +130,8 @@ function loadTodayMatchesSnapshot(todayCompact: string): MatchItem[] {
     if (
       parsed?.date === todayCompact &&
       Array.isArray(parsed.matches) &&
-      typeof parsed.savedAt === 'number' &&
-      Date.now() - parsed.savedAt < 2 * 60_000
+      parsed.matches.length > 0 &&
+      (allowStale || (typeof parsed.savedAt === 'number' && Date.now() - parsed.savedAt < 5 * 60_000))
     ) {
       return parsed.matches;
     }
@@ -187,15 +184,14 @@ export default function App() {
   const activeBearerRef = useRef<string | null>(null);
   const forceExpireLogoutRef = useRef<(notice?: string) => void>(() => {});
 
-  const [themeMode, setThemeMode] = useState<AppThemeMode>(() => loadThemeMode());
   const [personalProfile, setPersonalProfile] = useState<PersonalProfilePrefs>(() => loadPersonalProfile());
   const [securityConfig, setSecurityConfig] = useState<SecurityLockConfig>(() => loadSecurityConfig());
   const [appLocked, setAppLocked] = useState<boolean>(() => hasAnySecurityLock(loadSecurityConfig()));
   const hiddenAtRef = useRef<number | null>(null);
 
   useEffect(() => {
-    applyThemeMode(themeMode);
-  }, [themeMode]);
+    applyThemeMode('dark');
+  }, []);
 
   useEffect(() => {
     const onVisibility = () => {
@@ -315,7 +311,7 @@ export default function App() {
       try {
         const res = await fetch('/api/access/check', {
           cache: 'no-store',
-          credentials: 'include',
+          credentials: 'same-origin',
           headers: {
             Authorization: `Bearer ${savedToken}`,
             'X-Access-Token': savedToken,
@@ -425,7 +421,7 @@ export default function App() {
       try {
         const res = await fetch('/api/access/check', {
           cache: 'no-store',
-          credentials: 'include',
+          credentials: 'same-origin',
           headers: { Authorization: `Bearer ${tok}`, 'X-Access-Token': tok },
         });
         if (!res.ok) return;
@@ -703,7 +699,17 @@ export default function App() {
       try {
         const result = await fetchMatchesWithFallback(targetCompact);
         if (result.error && result.matches.length === 0) {
-          if (!quiet && !cached) setError(result.error);
+          // Emergency fallback: show last saved snapshot for this day instead of a blank error screen
+          const emergency = loadTodayMatchesSnapshot(targetCompact, true);
+          if (emergency.length > 0 && !cached) {
+            matchesCacheRef.current.set(targetCompact, emergency);
+            prevMatchesRef.current = emergency;
+            matchesSignatureRef.current = matchesSignature(emergency);
+            setMatches(emergency);
+            setError('');
+          } else if (!quiet && !cached) {
+            setError(result.error);
+          }
           return;
         }
         const rawList = result.matches;
@@ -788,6 +794,17 @@ export default function App() {
     setSelectedLeague('all');
     fetchMatches(dateCompact);
   }, [dateCompact, accessStatus, fetchMatches]);
+
+  // Auto-retry whenever live feed encounters an error so the app self-heals without manual refresh
+  useEffect(() => {
+    if (accessStatus !== 'granted' || !error) return;
+    const retryTimer = window.setInterval(() => {
+      if (document.visibilityState === 'visible') {
+        fetchMatches(dateCompact, false);
+      }
+    }, 4_000);
+    return () => window.clearInterval(retryTimer);
+  }, [accessStatus, error, dateCompact, fetchMatches]);
 
   // Fast 2-second smooth live polling on Today + instant refresh whenever returning to app
   useEffect(() => {
@@ -1153,15 +1170,6 @@ export default function App() {
     if (window.innerWidth < 1024) setMobileDrawerOpen(true);
   }, []);
 
-  const handleChangeTheme = useCallback(
-    (next: AppThemeMode) => {
-      setThemeMode(next);
-      saveThemeMode(next);
-      showToast(next === 'light' ? 'Switched to Light & Blue theme' : 'Switched to Dark theme');
-    },
-    [showToast]
-  );
-
   const handleUpdateProfile = useCallback(
     (next: PersonalProfilePrefs) => {
       setPersonalProfile(next);
@@ -1195,7 +1203,6 @@ export default function App() {
     } catch {
       // ignore storage errors
     }
-    setThemeMode('dark');
     applyThemeMode('dark');
     setPersonalProfile({ displayName: '', avatarDataUrl: null, bio: '' });
     setSecurityConfig({});
@@ -1509,9 +1516,7 @@ export default function App() {
             inAppPopupEnabled={inAppPopupEnabled}
             phonePushEnabled={phonePushEnabled}
             browserPermission={browserPermission}
-            themeMode={themeMode}
             personalProfile={personalProfile}
-            onChangeTheme={handleChangeTheme}
             onUpdateProfile={handleUpdateProfile}
             onSecurityConfigChange={(cfg) => setSecurityConfig(cfg)}
             onResetEverything={handleResetEverything}

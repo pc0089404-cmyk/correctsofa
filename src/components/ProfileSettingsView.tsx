@@ -12,12 +12,9 @@ import {
   Lock,
   LogIn,
   LogOut,
-  Moon,
-  Palette,
   Play,
   RotateCcw,
   ShieldAlert,
-  Sun,
   Target,
   Trash2,
   Upload,
@@ -39,7 +36,6 @@ import {
   saveCustomSoundFile,
 } from '../lib/customSounds';
 import {
-  AppThemeMode,
   compressAvatarFile,
   PersonalProfilePrefs,
 } from '../lib/profilePrefs';
@@ -50,7 +46,7 @@ import {
 } from '../lib/securityLock';
 import { SecuritySettingsView } from './SecuritySettingsView';
 
-type SettingsSubPage = 'hub' | 'personal' | 'theme' | 'sounds' | 'security' | 'about' | 'reset';
+type SettingsSubPage = 'hub' | 'personal' | 'sounds' | 'security' | 'about' | 'reset';
 
 interface ProfileSettingsViewProps {
   user: AppUser | null;
@@ -62,9 +58,7 @@ interface ProfileSettingsViewProps {
   inAppPopupEnabled: boolean;
   phonePushEnabled: boolean;
   browserPermission: NotificationPermission | 'unsupported';
-  themeMode: AppThemeMode;
   personalProfile: PersonalProfilePrefs;
-  onChangeTheme: (mode: AppThemeMode) => void;
   onUpdateProfile: (next: PersonalProfilePrefs) => void;
   onSecurityConfigChange: (cfg: SecurityLockConfig) => void;
   onResetEverything: () => Promise<void> | void;
@@ -108,9 +102,7 @@ export function ProfileSettingsView({
   inAppPopupEnabled,
   phonePushEnabled,
   browserPermission,
-  themeMode,
   personalProfile,
-  onChangeTheme,
   onUpdateProfile,
   onSecurityConfigChange,
   onResetEverything,
@@ -268,7 +260,7 @@ export function ProfileSettingsView({
               Settings
             </h1>
             <p className="text-[14px] text-slate-600 dark:text-[#8E94A0] mt-1">
-              Choose a section to customize your profile, theme, sounds, and security
+              Choose a section to customize your profile, sounds, and security
             </p>
           </div>
 
@@ -310,14 +302,6 @@ export function ProfileSettingsView({
                 meta: user ? `${slipsCount} slips` : 'Guest',
                 Icon: User,
                 iconCls: 'bg-blue-500/12 text-blue-600 dark:text-[#8DA2FF]',
-              },
-              {
-                id: 'theme' as const,
-                title: 'Theme Settings',
-                desc: 'Switch between Dark mode and Light & Blue mode',
-                meta: themeMode === 'light' ? 'Light & Blue' : 'Dark',
-                Icon: Palette,
-                iconCls: 'bg-indigo-500/12 text-indigo-600 dark:text-[#8DA2FF]',
               },
               {
                 id: 'sounds' as const,
@@ -383,7 +367,7 @@ export function ProfileSettingsView({
                 Reset Everything to Default
               </div>
               <div className="text-[12.5px] text-slate-600 dark:text-[#8E94A0] mt-0.5">
-                Clear custom sounds, photo, theme, app lock &amp; saved preferences
+                Clear custom sounds, photo, app lock &amp; saved preferences
               </div>
             </div>
             <ChevronRight className="w-4.5 h-4.5 text-red-400 shrink-0" />
@@ -551,91 +535,6 @@ export function ProfileSettingsView({
                 </button>
               </div>
             )}
-          </div>
-        </div>
-      )}
-
-      {/* THEME SETTINGS SUB-PAGE */}
-      {subPage === 'theme' && (
-        <div className="space-y-5">
-          <div>
-            <h1 className="text-[22px] font-display font-bold text-slate-900 dark:text-white">
-              Theme Settings
-            </h1>
-            <p className="text-[13.5px] text-slate-600 dark:text-[#8E94A0] mt-1">
-              Switch between classic Dark mode and crisp Light &amp; Blue mode
-            </p>
-          </div>
-
-          <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
-            <button
-              type="button"
-              onClick={() => onChangeTheme('dark')}
-              className={`rounded-3xl p-5 border-2 text-left transition-all cursor-pointer ${
-                themeMode === 'dark'
-                  ? 'border-[#5C7CFA] bg-[#15171A] text-white shadow-lg'
-                  : 'border-blue-200 dark:border-white/[0.08] bg-white dark:bg-[#15171A] text-slate-900 dark:text-white'
-              }`}
-            >
-              <div
-                data-keep-dark="true"
-                className="h-24 rounded-2xl bg-[#000000] border border-white/10 p-3 flex flex-col justify-between mb-4"
-              >
-                <div className="flex items-center justify-between">
-                  <span className="h-2.5 w-16 rounded-full bg-[#5C7CFA]" />
-                  <span className="h-2.5 w-8 rounded-full bg-[#32D583]" />
-                </div>
-                <div className="space-y-2">
-                  <div className="h-2.5 w-full rounded bg-white/15" />
-                  <div className="h-2.5 w-2/3 rounded bg-white/10" />
-                </div>
-              </div>
-              <div className="flex items-center justify-between">
-                <div className="flex items-center gap-2">
-                  <Moon className="w-4.5 h-4.5 text-[#8DA2FF]" />
-                  <span className="text-[16px] font-bold">Dark Mode</span>
-                </div>
-                {themeMode === 'dark' && (
-                  <span className="w-7 h-7 rounded-full bg-[#5C7CFA] text-white flex items-center justify-center">
-                    <Check className="w-4 h-4" />
-                  </span>
-                )}
-              </div>
-              <p className="text-[12.5px] opacity-75 mt-1">Classic OLED black &amp; indigo theme</p>
-            </button>
-
-            <button
-              type="button"
-              onClick={() => onChangeTheme('light')}
-              className={`rounded-3xl p-5 border-2 text-left transition-all cursor-pointer ${
-                themeMode === 'light'
-                  ? 'border-blue-600 bg-white text-slate-900 shadow-lg'
-                  : 'border-blue-200 dark:border-white/[0.08] bg-white dark:bg-[#15171A] text-slate-900 dark:text-white'
-              }`}
-            >
-              <div className="h-24 rounded-2xl bg-[#EAF2FF] border border-blue-200 p-3 flex flex-col justify-between mb-4">
-                <div className="flex items-center justify-between">
-                  <span className="h-2.5 w-16 rounded-full bg-[#2563EB]" />
-                  <span className="h-2.5 w-8 rounded-full bg-[#10B981]" />
-                </div>
-                <div className="space-y-2">
-                  <div className="h-2.5 w-full rounded bg-blue-300/70" />
-                  <div className="h-2.5 w-2/3 rounded bg-blue-200" />
-                </div>
-              </div>
-              <div className="flex items-center justify-between">
-                <div className="flex items-center gap-2">
-                  <Sun className="w-4.5 h-4.5 text-blue-600" />
-                  <span className="text-[16px] font-bold">Light &amp; Blue</span>
-                </div>
-                {themeMode === 'light' && (
-                  <span className="w-7 h-7 rounded-full bg-blue-600 text-white flex items-center justify-center">
-                    <Check className="w-4 h-4" />
-                  </span>
-                )}
-              </div>
-              <p className="text-[12.5px] opacity-75 mt-1">Bright blue sky layout for daylight reading</p>
-            </button>
           </div>
         </div>
       )}
