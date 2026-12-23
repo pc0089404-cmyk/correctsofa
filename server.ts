@@ -3198,7 +3198,8 @@ Keep playerProps between 0 and 6 entries, strictly real CURRENT uninjured player
       .replace(/\bman u\b|\bman utd\b/g, 'manchester united')
       .replace(/\bman city\b/g, 'manchester city')
       .replace(/\bbarca\b/g, 'barcelona')
-      .replace(/\binter\b/g, 'internazionale');
+      .replace(/\binter\b/g, 'internazionale')
+      .replace(/\bnassr\b/g, 'al nassr');
     const tokens = expanded.split(/\s+/).filter((t) => t.length >= 2);
     return Array.from(new Set(tokens));
   }
@@ -3208,6 +3209,8 @@ Keep playerProps between 0 and 6 entries, strictly real CURRENT uninjured player
       .toLowerCase()
       .normalize('NFD')
       .replace(/[\u0300-\u036f]/g, '')
+      .replace(/\bal nassr\b/g, 'al nassr nassr')
+      .replace(/\bnassr\b/g, 'al nassr nassr')
       .replace(/\bmanchester united\b/g, 'manchester united man u man utd')
       .replace(/\bmanchester city\b/g, 'manchester city man city')
       .replace(/\bparis saint-germain\b|\bparis sg\b/g, 'paris saint-germain paris sg psg');

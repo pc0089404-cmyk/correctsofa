@@ -272,12 +272,21 @@ async function enrichMissingMatchLogos(list: MatchItem[], maxResolve = 45): Prom
     for (const m of list) {
       if (!m.home.logo && m.home.name) {
         const c = getCachedClientLogo(m.home.name);
-        if (c.url) m.home.logo = c.url;
+        m.home.logo = c.url || `https://ui-avatars.com/api/?name=${encodeURIComponent(m.home.name)}&background=0F172A&color=38BDF8&bold=true&size=128`;
       }
       if (!m.away.logo && m.away.name) {
         const c = getCachedClientLogo(m.away.name);
-        if (c.url) m.away.logo = c.url;
+        m.away.logo = c.url || `https://ui-avatars.com/api/?name=${encodeURIComponent(m.away.name)}&background=0F172A&color=38BDF8&bold=true&size=128`;
       }
+    }
+  }
+
+  for (const m of list) {
+    if (!m.home.logo && m.home.name) {
+      m.home.logo = `https://ui-avatars.com/api/?name=${encodeURIComponent(m.home.name)}&background=0F172A&color=38BDF8&bold=true&size=128`;
+    }
+    if (!m.away.logo && m.away.name) {
+      m.away.logo = `https://ui-avatars.com/api/?name=${encodeURIComponent(m.away.name)}&background=0F172A&color=38BDF8&bold=true&size=128`;
     }
   }
 
@@ -1042,13 +1051,18 @@ function parseSearchTokensClient(raw: string): string[] {
     .trim()
     .replace(/\bpsg\b/g, 'paris saint-germain')
     .replace(/\bman u\b|\bman utd\b/g, 'manchester united')
-    .replace(/\bman city\b/g, 'manchester city');
+    .replace(/\bman city\b/g, 'manchester city')
+    .replace(/\bnassr\b/g, 'al nassr');
   return Array.from(new Set(clean.split(/\s+/).filter((t) => t.length >= 2)));
 }
 
 function matchMatchesClientTokens(m: MatchItem, rawQ: string, tokens: string[]): boolean {
   const hay = `${m.home.name} ${m.home.shortName} ${m.home.abbreviation} ${m.away.name} ${m.away.shortName} ${m.away.abbreviation} ${m.leagueName} ${m.country}`
     .toLowerCase()
+    .normalize('NFD')
+    .replace(/[\u0300-\u036f]/g, '')
+    .replace(/\bal nassr\b/g, 'al nassr nassr')
+    .replace(/\bnassr\b/g, 'al nassr nassr')
     .replace(/\bmanchester united\b/g, 'manchester united man u man utd')
     .replace(/\bmanchester city\b/g, 'manchester city man city')
     .replace(/\bparis saint-germain\b|\bparis sg\b/g, 'paris saint-germain paris sg psg');
@@ -1061,9 +1075,11 @@ function matchMatchesClientTokens(m: MatchItem, rawQ: string, tokens: string[]):
     .map((s) => parseSearchTokensClient(s))
     .filter((a) => a.length > 0);
   if (vsParts.length >= 2) {
-    return vsParts[0].every((t) => hay.includes(t)) && vsParts[1].every((t) => hay.includes(t));
+    const matchSideA = vsParts[0].some((t) => hay.includes(t)) || vsParts[0].every((t) => hay.includes(t));
+    const matchSideB = vsParts[1].some((t) => hay.includes(t)) || vsParts[1].every((t) => hay.includes(t));
+    return matchSideA && matchSideB;
   }
-  return tokens.length > 0 && tokens.every((t) => hay.includes(t));
+  return tokens.length > 0 && (tokens.some((t) => hay.includes(t)) || tokens.every((t) => hay.includes(t)));
 }
 
 export async function fetchUniversalMatchSearchWithFallback(
