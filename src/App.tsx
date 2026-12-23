@@ -1522,15 +1522,20 @@ export default function App() {
               setActiveTab('scores');
               setActiveTeam(null);
               handleSelectMatch(match.id);
+              setSearchQuery('');
               setSearchPageOpen(false);
             }}
             onToggleAlert={handleToggleAlert}
             onSelectTeam={(team) => {
               setActiveTab('scores');
               setActiveTeam({ id: team.id, name: team.name, logo: team.logo });
+              setSearchQuery('');
               setSearchPageOpen(false);
             }}
-            onClose={() => setSearchPageOpen(false)}
+            onClose={() => {
+              setSearchQuery('');
+              setSearchPageOpen(false);
+            }}
           />
         ) : (
         <>
