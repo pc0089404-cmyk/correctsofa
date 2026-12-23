@@ -205,19 +205,19 @@ export function TeamCrest({ src, name, abbreviation, color = '#2563EB', size = '
   else if (stage === 'resolved_alt' && resolvedUrl) displaySrc = getAlternateCdnUrl(resolvedUrl);
 
   if (!displaySrc || stage === 'failed') {
-    const cleanAbbr = (abbreviation || name || 'FC').replace(/[^A-Za-z0-9]/g, '');
-    const label = (cleanAbbr || 'FC').slice(0, size === 'lg' || size === 'xl' ? 3 : 2).toUpperCase();
-    const baseColor = color && /^#[0-9A-Fa-f]{6}$/.test(color) ? color : '#3B82F6';
+    const cleanName = (name || 'FC').trim();
+    const fallbackLogo = `https://ui-avatars.com/api/?name=${encodeURIComponent(cleanName)}&background=0F172A&color=38BDF8&bold=true&size=128`;
+    const px = SIZE_PX[size];
     return (
-      <span
-        className={`${SIZE_CLASSES[size]} inline-flex items-center justify-center rounded-full font-display font-extrabold text-white shrink-0 select-none border border-white/25 shadow-sm`}
-        style={{
-          background: `linear-gradient(135deg, ${baseColor}, #1E293B)`,
-        }}
-        aria-hidden="true"
-      >
-        {label}
-      </span>
+      <img
+        src={fallbackLogo}
+        alt={cleanName}
+        width={px}
+        height={px}
+        className={`${SIZE_CLASSES[size]} block object-contain shrink-0 select-none rounded-full`}
+        loading="lazy"
+        decoding="async"
+      />
     );
   }
 

@@ -2,10 +2,7 @@ import { useEffect, useMemo, useRef, useState } from 'react';
 import {
   ArrowLeft,
   Calendar,
-  ChevronDown,
   ChevronRight,
-  ChevronUp,
-  Globe,
   Radio,
   Search,
   Shield,
@@ -30,18 +27,7 @@ interface SearchPageViewProps {
   onClose: () => void;
 }
 
-const POPULAR_SEARCHES = [
-  'PSG vs Liverpool',
-  'Real Madrid',
-  'Barcelona',
-  'Arsenal',
-  'Man City',
-  'Chelsea',
-  'Bayern',
-  'Nigeria',
-  'Brazil',
-  'Al Hilal',
-];
+
 
 function formatMatchDateBadge(iso: string): string {
   try {
@@ -79,7 +65,7 @@ export function SearchPageView({
   const [remoteMatches, setRemoteMatches] = useState<MatchItem[]>([]);
   const [googleGrounded, setGoogleGrounded] = useState(false);
   const [searchingGlobal, setSearchingGlobal] = useState(false);
-  const [showPopular, setShowPopular] = useState(true);
+
 
   useEffect(() => {
     inputRef.current?.focus();
@@ -122,7 +108,7 @@ export function SearchPageView({
       } finally {
         if (!cancelled) setSearchingGlobal(false);
       }
-    }, 260);
+    }, 75);
 
     return () => {
       cancelled = true;
@@ -253,59 +239,7 @@ export function SearchPageView({
 
       {/* Full Spacious Body */}
       <div className="max-w-[960px] mx-auto px-4 sm:px-6 pt-5 pb-24 space-y-6">
-        {/* Google Search Live Status Pill */}
-        <div className="flex flex-wrap items-center justify-between gap-2 px-1">
-          <div className="inline-flex items-center gap-2 text-[12px] font-bold text-[#34D399]">
-            <Globe className="w-4 h-4 shrink-0" />
-            <span>
-              {searchingGlobal
-                ? 'Searching Google, Global Country Leagues & Past Matches...'
-                : googleGrounded
-                  ? 'Connected to Google Search · Live, Recent & Country Matches'
-                  : 'Global Search · All Countries, Live Halves & Past Matches'}
-            </span>
-          </div>
-          {hasQuery && totalDirectCount > 0 && (
-            <span className="text-[12px] font-mono-num font-bold text-[#22D3EE]">
-              {totalDirectCount} match{totalDirectCount === 1 ? '' : 'es'} found
-            </span>
-          )}
-        </div>
 
-        {/* Popular Quick Chips */}
-        <div className="bg-[#0D1322] border border-[#24304D] rounded-2xl p-4 space-y-3">
-          <div className="flex items-center justify-between gap-2">
-            <p className="text-[12px] font-bold uppercase tracking-wider text-[#22D3EE]">
-              Try Searching Any Match Or Country
-            </p>
-            <button
-              type="button"
-              onClick={() => setShowPopular((prev) => !prev)}
-              className="h-8 px-3 rounded-full bg-[#162038] border border-[#3B82F6]/30 text-[12px] font-bold text-[#93C5FD] hover:text-white inline-flex items-center gap-1 cursor-pointer"
-            >
-              <span>{showPopular ? 'Hide' : 'Show'}</span>
-              {showPopular ? <ChevronUp className="w-3.5 h-3.5" /> : <ChevronDown className="w-3.5 h-3.5" />}
-            </button>
-          </div>
-          {showPopular && (
-            <div className="flex flex-wrap gap-2">
-              {POPULAR_SEARCHES.map((chip) => (
-                <button
-                  key={chip}
-                  type="button"
-                  onClick={() => onQueryChange(chip)}
-                  className={`px-3.5 py-2 rounded-xl text-[13px] font-semibold border transition-colors cursor-pointer ${
-                    query.toLowerCase() === chip.toLowerCase()
-                      ? 'bg-[#2563EB] border-[#60A5FA] text-white'
-                      : 'bg-[#121B30] border-[#293556] text-[#CBD5E1] hover:border-[#38BDF8]/60 hover:text-white'
-                  }`}
-                >
-                  {chip}
-                </button>
-              ))}
-            </div>
-          )}
-        </div>
 
         {/* 1) LIVE MATCHES (showing 1st Half / 2nd Half & Minutes Left + Locked Prediction) */}
         {hasQuery && liveDirect.length > 0 && (
@@ -349,6 +283,60 @@ export function SearchPageView({
                 );
               })}
             </div>
+          </section>
+        )}
+
+        {/* Teams & Clubs Worldwide */}
+        {hasQuery && (searchingGlobal || clubs.length > 0) && (
+          <section className="space-y-3">
+            <div className="flex items-center gap-2 px-1">
+              <Shield className="w-4 h-4 text-[#818CF8]" />
+              <h2 className="text-[15px] font-display font-bold text-white">
+                Teams &amp; Clubs {clubs.length > 0 ? `(${clubs.length})` : ''}
+              </h2>
+            </div>
+
+            {searchingGlobal && clubs.length === 0 ? (
+              <div className="bg-[#0D1322] border border-[#24304D] rounded-2xl p-8 text-center flex items-center justify-center">
+                <div className="relative w-10 h-10">
+                  <div className="absolute inset-0 rounded-full border-2 border-[#5C7CFA]/30 animate-ping" />
+                  <div className="w-10 h-10 rounded-full border-3 border-[#5C7CFA] border-t-transparent animate-spin" />
+                </div>
+              </div>
+            ) : (
+              <div className="bg-[#0D1322] border border-[#24304D] rounded-2xl overflow-hidden divide-y divide-[#24304D]">
+                {clubs.map((club) => (
+                  <button
+                    key={club.id}
+                    type="button"
+                    onClick={() => {
+                      onSelectTeam(club);
+                      onClose();
+                    }}
+                    className="w-full flex items-center gap-4 px-5 py-4 hover:bg-[#141D33] text-left transition-colors cursor-pointer"
+                  >
+                    <TeamCrest
+                      src={club.logo}
+                      name={club.name}
+                      abbreviation={club.name.slice(0, 3)}
+                      size="lg"
+                    />
+                    <div className="min-w-0 flex-1">
+                      <p className="text-[16px] font-display font-bold text-white break-words leading-snug">
+                        {club.name}
+                      </p>
+                      <p className="text-[13px] text-[#94A3B8] break-words mt-0.5">
+                        {club.subtitle || 'Football Club'}
+                      </p>
+                      <span className="inline-block mt-1 text-[12px] font-bold text-[#38BDF8]">
+                        Open full schedule, last played &amp; Full AI →
+                      </span>
+                    </div>
+                    <ChevronRight className="w-5 h-5 text-[#818CF8] shrink-0" />
+                  </button>
+                ))}
+              </div>
+            )}
           </section>
         )}
 
@@ -434,79 +422,26 @@ export function SearchPageView({
 
         {/* Searching / Empty state when no direct match hits yet */}
         {hasQuery && totalDirectCount === 0 && (
-          <div className="bg-[#0D1322] border border-[#24304D] rounded-2xl p-6 text-center space-y-1.5">
+          <div className="bg-[#0D1322] border border-[#24304D] rounded-2xl p-8 text-center flex items-center justify-center">
             {searchingGlobal ? (
-              <>
-                <p className="text-[14.5px] font-semibold text-white">
-                  Searching Google &amp; worldwide football feeds for &ldquo;{query.trim()}&rdquo;...
-                </p>
-                <p className="text-[12.5px] text-[#94A3B8]">
-                  Checking live matches, past results, and country leagues.
-                </p>
-              </>
+              <div className="relative w-12 h-12">
+                <div className="absolute inset-0 rounded-full border-2 border-[#5C7CFA]/30 animate-ping" />
+                <div className="w-12 h-12 rounded-full border-3 border-[#5C7CFA] border-t-transparent animate-spin" />
+              </div>
             ) : (
-              <>
+              <div className="space-y-1">
                 <p className="text-[14.5px] font-semibold text-white">
                   No direct match found for &ldquo;{query.trim()}&rdquo;
                 </p>
                 <p className="text-[12.5px] text-[#94A3B8]">
                   Try checking spelling or tap a club below to view its full schedule &amp; past results.
                 </p>
-              </>
+              </div>
             )}
           </div>
         )}
 
-        {/* Teams & Clubs Worldwide */}
-        {hasQuery && (searchingGlobal || clubs.length > 0) && (
-          <section className="space-y-3">
-            <div className="flex items-center gap-2 px-1">
-              <Shield className="w-4 h-4 text-[#818CF8]" />
-              <h2 className="text-[15px] font-display font-bold text-white">
-                Teams &amp; Clubs {clubs.length > 0 ? `(${clubs.length})` : ''}
-              </h2>
-            </div>
 
-            {searchingGlobal && clubs.length === 0 ? (
-              <div className="bg-[#0D1322] border border-[#24304D] rounded-2xl p-5 text-[13.5px] text-[#94A3B8]">
-                Searching all clubs worldwide...
-              </div>
-            ) : (
-              <div className="bg-[#0D1322] border border-[#24304D] rounded-2xl overflow-hidden divide-y divide-[#24304D]">
-                {clubs.map((club) => (
-                  <button
-                    key={club.id}
-                    type="button"
-                    onClick={() => {
-                      onSelectTeam(club);
-                      onClose();
-                    }}
-                    className="w-full flex items-center gap-4 px-5 py-4 hover:bg-[#141D33] text-left transition-colors cursor-pointer"
-                  >
-                    <TeamCrest
-                      src={club.logo}
-                      name={club.name}
-                      abbreviation={club.name.slice(0, 3)}
-                      size="lg"
-                    />
-                    <div className="min-w-0 flex-1">
-                      <p className="text-[16px] font-display font-bold text-white break-words leading-snug">
-                        {club.name}
-                      </p>
-                      <p className="text-[13px] text-[#94A3B8] break-words mt-0.5">
-                        {club.subtitle || 'Football Club'}
-                      </p>
-                      <span className="inline-block mt-1 text-[12px] font-bold text-[#38BDF8]">
-                        Open full schedule, last played &amp; Full AI →
-                      </span>
-                    </div>
-                    <ChevronRight className="w-5 h-5 text-[#818CF8] shrink-0" />
-                  </button>
-                ))}
-              </div>
-            )}
-          </section>
-        )}
 
         {/* Similar & Today's Matches */}
         {similarMatches.length > 0 && (

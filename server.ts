@@ -3220,12 +3220,12 @@ Keep playerProps between 0 and 6 entries, strictly real CURRENT uninjured player
       .map((s) => expandQueryAliases(s))
       .filter((arr) => arr.length > 0);
     if (vsParts.length >= 2) {
-      const sideA = vsParts[0].every((t) => hay.includes(t));
-      const sideB = vsParts[1].every((t) => hay.includes(t));
-      return sideA && sideB;
+      const matchSideA = vsParts[0].some((t) => hay.includes(t)) || vsParts[0].every((t) => hay.includes(t));
+      const matchSideB = vsParts[1].some((t) => hay.includes(t)) || vsParts[1].every((t) => hay.includes(t));
+      return matchSideA && matchSideB;
     }
     if (tokens.length === 0) return false;
-    return tokens.every((t) => hay.includes(t));
+    return tokens.some((t) => hay.includes(t)) || tokens.every((t) => hay.includes(t));
   }
 
   app.get('/api/matches/search', async (req: Request, res: Response) => {
