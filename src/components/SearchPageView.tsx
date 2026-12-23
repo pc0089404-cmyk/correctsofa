@@ -286,59 +286,7 @@ export function SearchPageView({
           </section>
         )}
 
-        {/* Teams & Clubs Worldwide */}
-        {hasQuery && (searchingGlobal || clubs.length > 0) && (
-          <section className="space-y-3">
-            <div className="flex items-center gap-2 px-1">
-              <Shield className="w-4 h-4 text-[#818CF8]" />
-              <h2 className="text-[15px] font-display font-bold text-white">
-                Teams &amp; Clubs {clubs.length > 0 ? `(${clubs.length})` : ''}
-              </h2>
-            </div>
 
-            {searchingGlobal && clubs.length === 0 ? (
-              <div className="bg-[#0D1322] border border-[#24304D] rounded-2xl p-8 text-center flex items-center justify-center">
-                <div className="relative w-10 h-10">
-                  <div className="absolute inset-0 rounded-full border-2 border-[#5C7CFA]/30 animate-ping" />
-                  <div className="w-10 h-10 rounded-full border-3 border-[#5C7CFA] border-t-transparent animate-spin" />
-                </div>
-              </div>
-            ) : (
-              <div className="bg-[#0D1322] border border-[#24304D] rounded-2xl overflow-hidden divide-y divide-[#24304D]">
-                {clubs.map((club) => (
-                  <button
-                    key={club.id}
-                    type="button"
-                    onClick={() => {
-                      onSelectTeam(club);
-                      onClose();
-                    }}
-                    className="w-full flex items-center gap-4 px-5 py-4 hover:bg-[#141D33] text-left transition-colors cursor-pointer"
-                  >
-                    <TeamCrest
-                      src={club.logo}
-                      name={club.name}
-                      abbreviation={club.name.slice(0, 3)}
-                      size="lg"
-                    />
-                    <div className="min-w-0 flex-1">
-                      <p className="text-[16px] font-display font-bold text-white break-words leading-snug">
-                        {club.name}
-                      </p>
-                      <p className="text-[13px] text-[#94A3B8] break-words mt-0.5">
-                        {club.subtitle || 'Football Club'}
-                      </p>
-                      <span className="inline-block mt-1 text-[12px] font-bold text-[#38BDF8]">
-                        Open full schedule, last played &amp; Full AI →
-                      </span>
-                    </div>
-                    <ChevronRight className="w-5 h-5 text-[#818CF8] shrink-0" />
-                  </button>
-                ))}
-              </div>
-            )}
-          </section>
-        )}
 
         {/* 2) LAST PLAYED MATCHES (recent scores across last days) */}
         {hasQuery && finishedDirect.length > 0 && (
@@ -442,6 +390,60 @@ export function SearchPageView({
         )}
 
 
+
+        {/* Teams & Clubs Worldwide */}
+        {hasQuery && (searchingGlobal || clubs.length > 0) && (
+          <section className="space-y-3">
+            <div className="flex items-center gap-2 px-1">
+              <Shield className="w-4 h-4 text-[#818CF8]" />
+              <h2 className="text-[15px] font-display font-bold text-white">
+                Teams &amp; Clubs {clubs.length > 0 ? `(${clubs.length})` : ''}
+              </h2>
+            </div>
+
+            {searchingGlobal && clubs.length === 0 ? (
+              <div className="bg-[#0D1322] border border-[#24304D] rounded-2xl p-8 text-center flex items-center justify-center">
+                <div className="relative w-10 h-10">
+                  <div className="absolute inset-0 rounded-full border-2 border-[#5C7CFA]/30 animate-ping" />
+                  <div className="w-10 h-10 rounded-full border-3 border-[#5C7CFA] border-t-transparent animate-spin" />
+                </div>
+              </div>
+            ) : (
+              <div className="bg-[#0D1322] border border-[#24304D] rounded-2xl overflow-hidden divide-y divide-[#24304D]">
+                {clubs.map((club) => (
+                  <button
+                    key={club.id}
+                    type="button"
+                    onClick={() => {
+                      onSelectTeam(club);
+                      onClose();
+                    }}
+                    className="w-full flex items-center gap-4 px-5 py-4 hover:bg-[#141D33] text-left transition-colors cursor-pointer"
+                  >
+                    <TeamCrest
+                      src={club.logo}
+                      name={club.name}
+                      abbreviation={club.name.slice(0, 3)}
+                      size="lg"
+                    />
+                    <div className="min-w-0 flex-1">
+                      <p className="text-[16px] font-display font-bold text-white break-words leading-snug">
+                        {club.name}
+                      </p>
+                      <p className="text-[13px] text-[#94A3B8] break-words mt-0.5">
+                        {club.subtitle || 'Football Club'}
+                      </p>
+                      <span className="inline-block mt-1 text-[12px] font-bold text-[#38BDF8]">
+                        Open full schedule, last played &amp; Full AI →
+                      </span>
+                    </div>
+                    <ChevronRight className="w-5 h-5 text-[#818CF8] shrink-0" />
+                  </button>
+                ))}
+              </div>
+            )}
+          </section>
+        )}
 
         {/* Similar & Today's Matches */}
         {similarMatches.length > 0 && (
