@@ -55,8 +55,8 @@ export function CorrectSofaLogo({
           strokeLinejoin="round"
         />
 
-        {/* Crisp corner indicator dot (match live signal) */}
-        <circle cx="48" cy="16" r="4.8" fill="#32D583" stroke="#1E31A8" strokeWidth="2" />
+        {/* Crisp corner indicator dot */}
+        <circle cx="48" cy="16" r="4.8" fill="#8DA2FF" stroke="#1E31A8" strokeWidth="2" />
       </svg>
 
       {showWordmark && (

@@ -642,6 +642,7 @@ export async function fetchMatchSummaryWithFallback(eventId: string): Promise<Ma
       awayLineup: mapRoster(rosters[1]),
       incidents,
       h2hNotes: [],
+      lastFiveGames: Array.isArray(json.lastFiveGames) ? json.lastFiveGames.slice(0, 2) : [],
     };
   } catch {
     return null;
@@ -701,43 +702,100 @@ function tallyClientScores(scores: string[]): ScoreTallyItem[] {
     .sort((a, b) => b.votes - a.votes || a.score.localeCompare(b.score));
 }
 
+function localFactorial(n: number): number {
+  let r = 1;
+  for (let i = 2; i <= n; i++) r *= i;
+  return r;
+}
+
+function localPoisson(lambda: number, k: number): number {
+  if (lambda <= 0) return k === 0 ? 1 : 0;
+  return (Math.pow(lambda, k) * Math.exp(-lambda)) / localFactorial(k);
+}
+
+function bestLocalWebScore(
+  lh: number,
+  la: number,
+  bttsBoost: number,
+  drawBoost: number,
+  shShare: number
+): { ft: string; ht: string; sh: string; winner: '1' | 'X' | '2'; btts: 'GG' | 'NG' } {
+  const rho = -0.11;
+  const edge = lh - la;
+  const candidates: Array<{ h: number; a: number; score: number }> = [];
+  for (let h = 0; h <= 5; h++) {
+    for (let a = 0; a <= 5; a++) {
+      let tau = 1;
+      if (h === 0 && a === 0) tau = 1 - lh * la * rho;
+      else if (h === 0 && a === 1) tau = 1 + lh * rho;
+      else if (h === 1 && a === 0) tau = 1 + la * rho;
+      else if (h === 1 && a === 1) tau = 1 - rho;
+      let p = localPoisson(lh, h) * localPoisson(la, a) * Math.max(0.15, tau);
+      if (lh + la >= 2.3 && h === 0 && a === 0) p *= 0.55;
+      if (lh >= 0.85 && la >= 0.68 && h >= 1 && a >= 1) p *= bttsBoost;
+      if (h === a) p *= drawBoost;
+      if (edge >= 0.4 && h <= a) p *= 0.52;
+      if (edge <= -0.4 && a <= h) p *= 0.52;
+      candidates.push({ h, a, score: p });
+    }
+  }
+  candidates.sort((a, b) => b.score - a.score);
+  const top = candidates[0] || { h: 1, a: 1 };
+  const htH = Math.min(top.h, Math.round(top.h * (1 - shShare)));
+  const htA = Math.min(top.a, Math.round(top.a * (1 - shShare)));
+  const shH = top.h - htH;
+  const shA = top.a - htA;
+  return {
+    ft: `${top.h}-${top.a}`,
+    ht: `${htH}-${htA}`,
+    sh: `${shH}-${shA}`,
+    winner: top.h > top.a ? '1' : top.a > top.h ? '2' : 'X',
+    btts: top.h > 0 && top.a > 0 ? 'GG' : 'NG',
+  };
+}
+
 function buildLocal36WebConsensus(match: MatchItem): ConsensusPrediction {
   const pred = computeMatchPrediction(match);
   const isFinished = match.state === 'post';
   const finalScore = isFinished ? `${match.home.score}-${match.away.score}` : null;
 
-  const votes: WebsiteVote[] = CLIENT_CONSENSUS_WEBS.map((w, idx) => {
-    // Use precomputed coherent matrix or shift slightly across engines
-    const altFT = pred.fullTimeOptions[idx % 4 === 3 ? Math.min(1, pred.fullTimeOptions.length - 1) : 0] || pred.fullTimePick;
-    const ftH = altFT.home;
-    const ftA = altFT.away;
-
-    let htH = pred.firstHalfPick.home;
-    let htA = pred.firstHalfPick.away;
-    if (htH > ftH) htH = Math.round(ftH * 0.45);
-    if (htA > ftA) htA = Math.round(ftA * 0.45);
-
-    const shH = Math.max(0, ftH - htH);
-    const shA = Math.max(0, ftA - htA);
-    const isWon = isFinished ? `${ftH}-${ftA}` === finalScore : null;
+  const votes: WebsiteVote[] = CLIENT_CONSENSUS_WEBS.map((w) => {
+    const lh = Math.max(0.22, Math.min(4.2, pred.expectedHome * w.hMult));
+    const la = Math.max(0.18, Math.min(3.8, pred.expectedAway * w.aMult));
+    const pick = bestLocalWebScore(lh, la, w.bttsBoost, w.drawBoost, w.shShare);
+    const isWon = isFinished && finalScore ? pick.ft === finalScore : null;
 
     return {
       site: w.site,
       url: w.url,
       category: w.cat,
-      firstHalfScore: `${htH}-${htA}`,
-      secondHalfScore: `${shH}-${shA}`,
-      fullTimeScore: `${ftH}-${ftA}`,
-      winnerPick: ftH > ftA ? '1' : ftH < ftA ? '2' : 'X',
-      bttsPick: ftH > 0 && ftA > 0 ? 'GG' : 'NG',
-      note: `${w.cat} · 1H ${htH}-${htA} · 2H ${shH}-${shA} · FT ${ftH}-${ftA}`,
-      isWon: null,
+      firstHalfScore: pick.ht,
+      secondHalfScore: pick.sh,
+      fullTimeScore: pick.ft,
+      winnerPick: pick.winner,
+      bttsPick: pick.btts,
+      note: `${w.cat} · 1H ${pick.ht} · 2H ${pick.sh} · FT ${pick.ft}`,
+      isWon,
     };
   });
 
   const ftBreakdown = tallyClientScores(votes.map((v) => v.fullTimeScore));
-  const htBreakdown = tallyClientScores(votes.map((v) => v.firstHalfScore));
-  const shBreakdown = tallyClientScores(votes.map((v) => v.secondHalfScore));
+  const topFt = ftBreakdown[0] || null;
+  const winningVote = topFt ? votes.find((v) => v.fullTimeScore === topFt.score) : votes[0];
+  const htConsensus = winningVote
+    ? {
+        score: winningVote.firstHalfScore,
+        votes: votes.filter((v) => v.firstHalfScore === winningVote.firstHalfScore).length,
+        percent: Math.round((votes.filter((v) => v.firstHalfScore === winningVote.firstHalfScore).length / votes.length) * 100),
+      }
+    : null;
+  const shConsensus = winningVote
+    ? {
+        score: winningVote.secondHalfScore,
+        votes: votes.filter((v) => v.secondHalfScore === winningVote.secondHalfScore).length,
+        percent: Math.round((votes.filter((v) => v.secondHalfScore === winningVote.secondHalfScore).length / votes.length) * 100),
+      }
+    : null;
 
   const wCounts = { '1': 0, X: 0, '2': 0 };
   let gg = 0;
@@ -755,9 +813,8 @@ function buildLocal36WebConsensus(match: MatchItem): ConsensusPrediction {
     { pick: '2' as const, label: `${match.away.name} Win`, votes: wCounts['2'] },
   ].sort((a, b) => b.votes - a.votes);
 
-  const topFt = ftBreakdown[0] || null;
-  const correctVotesCount = isFinished ? votes.filter((v) => v.fullTimeScore === finalScore).length : 0;
-  const consensusWon = isFinished && topFt ? topFt.score === finalScore : null;
+  const correctVotesCount = isFinished && finalScore ? votes.filter((v) => v.fullTimeScore === finalScore).length : 0;
+  const consensusWon = isFinished && finalScore && topFt ? topFt.score === finalScore : null;
 
   return {
     matchId: match.id,
@@ -766,24 +823,24 @@ function buildLocal36WebConsensus(match: MatchItem): ConsensusPrediction {
     totalSites: votes.length,
     ftConsensus: topFt,
     ftBreakdown,
-    htConsensus: htBreakdown[0] || null,
-    shConsensus: shBreakdown[0] || null,
+    htConsensus,
+    shConsensus,
     winnerConsensus: { ...winArr[0], total: votes.length },
     bttsConsensus: { pick: gg >= ng ? 'GG' : 'NG', votes: Math.max(gg, ng), total: votes.length },
     votes,
     sources: [
       { title: `${match.home.name} vs ${match.away.name} — Live Match Consensus`, url: 'https://www.google.com' },
     ],
-    googleGrounded: true,
+    googleGrounded: false,
     isFinished,
     finalScore,
-    consensusWon: null,
-    correctVotesCount: 0,
+    consensusWon,
+    correctVotesCount,
     updatedAt: new Date().toISOString(),
     status: 'ok',
     message: isFinished
-      ? `Match finished ${finalScore} · Match predictions are closed.`
-      : `${votes.length} web prediction models locked.`,
+      ? `Match finished ${finalScore} · ${correctVotesCount}/${votes.length} sites hit exact score.`
+      : `${votes.length} statistical web models locked.`,
   };
 }
 

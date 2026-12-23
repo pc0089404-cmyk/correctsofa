@@ -131,11 +131,23 @@ function estimateExpectedGoals(match: MatchItem): {
   }
   targetTotal = Math.max(1.85, Math.min(5.0, targetTotal));
 
-  if (rawHomeML && rawDrawML && rawAwayML) {
-    const sum = rawHomeML + rawDrawML + rawAwayML;
-    const pHome = rawHomeML / sum;
-    const pDraw = rawDrawML / sum;
-    const pAway = rawAwayML / sum;
+  if (rawHomeML && rawAwayML) {
+    let pHome: number;
+    let pDraw: number;
+    let pAway: number;
+    if (rawDrawML) {
+      const sum = rawHomeML + rawDrawML + rawAwayML;
+      pHome = rawHomeML / sum;
+      pDraw = rawDrawML / sum;
+      pAway = rawAwayML / sum;
+    } else {
+      const sum2 = rawHomeML + rawAwayML;
+      const pH2 = rawHomeML / sum2;
+      const pA2 = rawAwayML / sum2;
+      pDraw = Math.max(0.14, 0.29 * (1 - Math.abs(pH2 - pA2)));
+      pHome = pH2 * (1 - pDraw);
+      pAway = pA2 * (1 - pDraw);
+    }
 
     // Exact expected points share mapped sharply to goal share (so -900 favorites dominate!)
     const hPts = pHome + pDraw * 0.5;
@@ -412,17 +424,20 @@ export function computeMatchPrediction(match: MatchItem): MatchPrediction {
     })
     .sort((a, b) => b.w - a.w);
 
-  let chosenFh = scoredFh[0]?.o || rawFhOptions[0];
-  // If top two 1H candidates are very close (< 4.5% apart), allow deterministic variety between them
-  if (scoredFh.length >= 2 && Math.abs(scoredFh[0].w - scoredFh[1].w) <= 4.5 && fhSeed > 0.48) {
-    chosenFh = scoredFh[1].o;
-  }
+  const rawChosenFh =
+    scoredFh.length >= 2 && Math.abs(scoredFh[0].w - scoredFh[1].w) <= 4.5 && fhSeed > 0.48
+      ? scoredFh[1].o
+      : scoredFh[0]?.o || rawFhOptions[0];
+
+  // Guarantee 1H goals never exceed FT goals so 1H + 2H === FT always holds mathematically
+  const safeFhH = Math.min(rawChosenFh.home, fullTimePick.home);
+  const safeFhA = Math.min(rawChosenFh.away, fullTimePick.away);
 
   const firstHalfPick: ScoreOption = {
-    home: chosenFh.home,
-    away: chosenFh.away,
-    label: `${chosenFh.home} - ${chosenFh.away}`,
-    probability: Math.max(12, chosenFh.probability),
+    home: safeFhH,
+    away: safeFhA,
+    label: `${safeFhH} - ${safeFhA}`,
+    probability: Math.max(12, rawChosenFh.probability),
   };
 
   // Second half stays strictly consistent: 2H = FT - 1H
@@ -454,7 +469,14 @@ export function computeMatchPrediction(match: MatchItem): MatchPrediction {
   const ftOffsetA = 0;
   const isLiveAdjusted = false;
   const modelSource: MatchPrediction['modelSource'] = base.modelSource;
-  const lockedFirstHalf: string | null = null;
+  const lockedFirstHalf: string | null =
+    match.home.firstHalfScore !== null && match.away.firstHalfScore !== null
+      ? `${match.home.firstHalfScore}-${match.away.firstHalfScore}`
+      : (match.state === 'post' || (match.state === 'in' && match.period >= 2)) &&
+          match.home.score === 0 &&
+          match.away.score === 0
+        ? '0-0'
+        : null;
 
   // Full match probabilities from base full-time matrix
   let probHomeWin = 0;

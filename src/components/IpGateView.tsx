@@ -206,12 +206,12 @@ export function IpGateView({ initialExpiredNotice, onVerified }: IpGateViewProps
 
         {/* Access Gate Card */}
         <div
-          className={`bg-[#15171A] border border-white/[0.08] rounded-3xl p-6 shadow-2xl transition-transform ${
+          className={`bg-[#0B0E14] border border-[#5C7CFA]/25 rounded-3xl p-6 shadow-2xl transition-transform ${
             shake ? 'animate-[shake_0.35s_ease-in-out]' : ''
           }`}
         >
           <div className="flex items-center gap-3 mb-5">
-            <div className="w-10 h-10 rounded-full bg-[#5C7CFA]/15 border border-[#5C7CFA]/30 flex items-center justify-center text-[#758EFF]">
+            <div className="w-10 h-10 rounded-full bg-[#5C7CFA]/15 border border-[#5C7CFA]/30 flex items-center justify-center text-[#8DA2FF]">
               <Lock className="w-4.5 h-4.5" />
             </div>
             <div>
@@ -251,14 +251,14 @@ export function IpGateView({ initialExpiredNotice, onVerified }: IpGateViewProps
                     setIsWrongCodeError(false);
                   }
                 }}
-                className="w-full h-13 px-4 rounded-2xl bg-[#0B0C0E] border border-[#2C2F36] text-white placeholder-[#5C626E] text-[16px] font-semibold font-mono-num tracking-wider focus:outline-none focus:border-[#758EFF] transition-colors"
+                className="w-full h-13 px-4 rounded-2xl bg-[#06080C] border border-[#5C7CFA]/25 text-white placeholder-[#5C626E] text-[16px] font-semibold font-mono-num tracking-wider focus:outline-none focus:border-[#5C7CFA] transition-colors"
               />
             </div>
 
             <button
               type="submit"
               disabled={submitting}
-              className="w-full h-12 rounded-full bg-white text-black font-bold text-[14.5px] flex items-center justify-center gap-2 hover:bg-[#EAECEF] active:scale-[0.98] transition-all disabled:opacity-60 cursor-pointer"
+              className="w-full h-12 rounded-full bg-[#5C7CFA] hover:bg-[#4C6EF5] text-white font-bold text-[14.5px] flex items-center justify-center gap-2 shadow-[0_8px_24px_rgba(92,124,250,0.3)] active:scale-[0.98] transition-all disabled:opacity-60 cursor-pointer"
             >
               {submitting ? (
                 <>

@@ -120,35 +120,35 @@ export function SearchPageView({
   const hasQuery = query.trim().length > 0;
 
   return (
-    <div className="fixed inset-0 z-50 bg-[#EAF2FF] dark:bg-[#000000] overflow-y-auto overscroll-contain">
+    <div className="fixed inset-0 z-50 bg-[#000000] text-white overflow-y-auto overscroll-contain">
       {/* Sticky Full-Width Search Header */}
-      <div className="sticky top-0 z-10 bg-white/95 dark:bg-[#0A0B0E]/95 backdrop-blur-xl border-b border-blue-200 dark:border-white/[0.08] px-4 sm:px-6 py-3.5">
+      <div className="sticky top-0 z-10 bg-[#05070B]/95 backdrop-blur-xl border-b border-[#5C7CFA]/20 px-4 sm:px-6 py-3.5">
         <div className="max-w-[960px] mx-auto flex items-center gap-3">
           <button
             type="button"
             onClick={onClose}
             aria-label="Back to matches"
-            className="w-11 h-11 rounded-full bg-blue-50 dark:bg-[#15171A] border border-blue-200 dark:border-white/[0.12] text-slate-800 dark:text-[#E5E7EB] hover:border-blue-500 dark:hover:border-[#5C7CFA] inline-flex items-center justify-center shrink-0 transition-colors cursor-pointer"
+            className="w-11 h-11 rounded-full bg-[#0B0E14] border border-[#5C7CFA]/25 text-[#E5E7EB] hover:border-[#5C7CFA] inline-flex items-center justify-center shrink-0 transition-colors cursor-pointer"
           >
-            <ArrowLeft className="w-5 h-5" />
+            <ArrowLeft className="w-5 h-5 text-[#8DA2FF]" />
           </button>
 
           <div className="relative flex-1 min-w-0">
-            <Search className="w-5 h-5 text-blue-600 dark:text-[#8E94A0] absolute left-4 top-1/2 -translate-y-1/2 pointer-events-none" />
+            <Search className="w-5 h-5 text-[#8DA2FF] absolute left-4 top-1/2 -translate-y-1/2 pointer-events-none" />
             <input
               ref={inputRef}
               type="text"
               value={query}
               onChange={(e) => onQueryChange(e.target.value)}
               placeholder="Search any team, match, league, or country..."
-              className="w-full h-12 pl-12 pr-11 rounded-2xl bg-blue-50/70 dark:bg-[#15171A] border border-blue-200 dark:border-white/[0.14] focus:border-blue-500 dark:focus:border-[#5C7CFA] focus:outline-none text-[15.5px] font-medium text-slate-900 dark:text-white placeholder:text-slate-500 dark:placeholder:text-[#6E7480] transition-colors"
+              className="w-full h-12 pl-12 pr-11 rounded-2xl bg-[#0B0E17] border border-[#5C7CFA]/30 focus:border-[#5C7CFA] focus:outline-none text-[15.5px] font-medium text-white placeholder:text-[#6E7480] transition-colors"
             />
             {hasQuery && (
               <button
                 type="button"
                 onClick={() => onQueryChange('')}
                 aria-label="Clear search"
-                className="w-8 h-8 rounded-full hover:bg-blue-100 dark:hover:bg-white/[0.08] text-slate-500 dark:text-[#8E94A0] hover:text-slate-900 dark:hover:text-white inline-flex items-center justify-center absolute right-2 top-1/2 -translate-y-1/2 cursor-pointer"
+                className="w-8 h-8 rounded-full hover:bg-[#5C7CFA]/15 text-[#8E94A0] hover:text-white inline-flex items-center justify-center absolute right-2 top-1/2 -translate-y-1/2 cursor-pointer"
               >
                 <X className="w-4 h-4" />
               </button>
@@ -160,15 +160,15 @@ export function SearchPageView({
       {/* Full Spacious Body */}
       <div className="max-w-[960px] mx-auto px-4 sm:px-6 pt-5 pb-24 space-y-6">
         {/* Popular Quick Chips with Hide / Show Toggle */}
-        <div className="bg-white dark:bg-[#15171A] border border-blue-200 dark:border-white/[0.08] rounded-2xl p-4 space-y-3 shadow-sm">
+        <div className="bg-[#0B0E14] border border-[#5C7CFA]/20 rounded-2xl p-4 space-y-3">
           <div className="flex items-center justify-between gap-2">
-            <p className="text-[12px] font-bold uppercase tracking-wider text-blue-700 dark:text-[#8E94A0]">
+            <p className="text-[12px] font-bold uppercase tracking-wider text-[#8DA2FF]">
               Popular Clubs
             </p>
             <button
               type="button"
               onClick={() => setShowPopular((prev) => !prev)}
-              className="h-8 px-3 rounded-full bg-blue-50 dark:bg-white/[0.06] border border-blue-200 dark:border-white/[0.1] text-[12px] font-bold text-blue-700 dark:text-[#8DA2FF] inline-flex items-center gap-1 cursor-pointer"
+              className="h-8 px-3 rounded-full bg-[#111829] border border-[#5C7CFA]/30 text-[12px] font-bold text-[#8DA2FF] hover:text-white inline-flex items-center gap-1 cursor-pointer"
             >
               <span>{showPopular ? 'Hide' : 'Show'}</span>
               {showPopular ? <ChevronUp className="w-3.5 h-3.5" /> : <ChevronDown className="w-3.5 h-3.5" />}
@@ -183,8 +183,8 @@ export function SearchPageView({
                   onClick={() => onQueryChange(chip)}
                   className={`px-3.5 py-2 rounded-xl text-[13px] font-semibold border transition-colors cursor-pointer ${
                     query.toLowerCase() === chip.toLowerCase()
-                      ? 'bg-blue-600 dark:bg-[#5C7CFA] border-blue-500 dark:border-[#8DA2FF] text-white'
-                      : 'bg-blue-50/70 dark:bg-[#0B0C0E] border-blue-200 dark:border-white/[0.08] text-slate-800 dark:text-[#C4CBD6] hover:border-blue-400 dark:hover:border-white/25'
+                      ? 'bg-[#5C7CFA] border-[#8DA2FF] text-white'
+                      : 'bg-[#06080C] border-[#5C7CFA]/20 text-[#C4CBD6] hover:border-[#5C7CFA]/50 hover:text-white'
                   }`}
                 >
                   {chip}
@@ -198,18 +198,18 @@ export function SearchPageView({
         {hasQuery && (searchingClubs || clubs.length > 0) && (
           <section className="space-y-3">
             <div className="flex items-center gap-2 px-1">
-              <Shield className="w-4 h-4 text-blue-600 dark:text-[#5C7CFA]" />
-              <h2 className="text-[15px] font-display font-bold text-slate-900 dark:text-white">
+              <Shield className="w-4 h-4 text-[#5C7CFA]" />
+              <h2 className="text-[15px] font-display font-bold text-white">
                 Teams &amp; Clubs {clubs.length > 0 ? `(${clubs.length})` : ''}
               </h2>
             </div>
 
             {searchingClubs && clubs.length === 0 ? (
-              <div className="bg-white dark:bg-[#15171A] border border-blue-200 dark:border-white/[0.08] rounded-2xl p-6 text-[13.5px] text-slate-600 dark:text-[#8E94A0]">
+              <div className="bg-[#0B0E14] border border-[#5C7CFA]/20 rounded-2xl p-6 text-[13.5px] text-[#8E94A0]">
                 Searching all clubs worldwide...
               </div>
             ) : (
-              <div className="bg-white dark:bg-[#15171A] border border-blue-200 dark:border-white/[0.08] rounded-2xl overflow-hidden divide-y divide-blue-100 dark:divide-white/[0.06] shadow-sm">
+              <div className="bg-[#0B0E14] border border-[#5C7CFA]/20 rounded-2xl overflow-hidden divide-y divide-[#5C7CFA]/15">
                 {clubs.map((club) => (
                   <button
                     key={club.id}
@@ -218,7 +218,7 @@ export function SearchPageView({
                       onSelectTeam(club);
                       onClose();
                     }}
-                    className="w-full flex items-center gap-4 px-5 py-4 hover:bg-blue-50/70 dark:hover:bg-white/[0.04] text-left transition-colors cursor-pointer"
+                    className="w-full flex items-center gap-4 px-5 py-4 hover:bg-[#111829] text-left transition-colors cursor-pointer"
                   >
                     <TeamCrest
                       src={club.logo}
@@ -227,17 +227,17 @@ export function SearchPageView({
                       size="lg"
                     />
                     <div className="min-w-0 flex-1">
-                      <p className="text-[16px] font-display font-bold text-slate-900 dark:text-white break-words leading-snug">
+                      <p className="text-[16px] font-display font-bold text-white break-words leading-snug">
                         {club.name}
                       </p>
-                      <p className="text-[13px] text-slate-600 dark:text-[#8E94A0] break-words mt-0.5">
+                      <p className="text-[13px] text-[#8E94A0] break-words mt-0.5">
                         {club.subtitle || 'Football Club'}
                       </p>
-                      <span className="inline-block mt-1 text-[12px] font-bold text-blue-600 dark:text-[#8DA2FF]">
+                      <span className="inline-block mt-1 text-[12px] font-bold text-[#8DA2FF]">
                         Open full schedule, past matches &amp; Full AI →
                       </span>
                     </div>
-                    <ChevronRight className="w-5 h-5 text-slate-400 dark:text-[#8E94A0] shrink-0" />
+                    <ChevronRight className="w-5 h-5 text-[#8DA2FF] shrink-0" />
                   </button>
                 ))}
               </div>
@@ -249,14 +249,14 @@ export function SearchPageView({
         {hasQuery && (
           <section className="space-y-3">
             <div className="flex flex-wrap items-center justify-between gap-2 px-1">
-              <h2 className="text-[15px] font-display font-bold text-slate-900 dark:text-white">
+              <h2 className="text-[15px] font-display font-bold text-white">
                 Matching Matches ({directMatches.length})
               </h2>
-              <span className="text-[11.5px] text-slate-600 dark:text-[#8E94A0]">All countries &amp; leagues</span>
+              <span className="text-[11.5px] text-[#8DA2FF]">All countries &amp; leagues</span>
             </div>
 
             {directMatches.length > 0 ? (
-              <div className="bg-white dark:bg-[#15171A] border border-blue-200 dark:border-white/[0.08] rounded-2xl overflow-hidden shadow-sm">
+              <div className="bg-[#0B0E14] border border-[#5C7CFA]/20 rounded-2xl overflow-hidden">
                 {directMatches.map((m) => (
                   <MatchRow
                     key={m.id}
@@ -272,11 +272,11 @@ export function SearchPageView({
                 ))}
               </div>
             ) : (
-              <div className="bg-white dark:bg-[#15171A] border border-blue-200 dark:border-white/[0.08] rounded-2xl p-6 text-center space-y-1.5 shadow-sm">
-                <p className="text-[14.5px] font-semibold text-slate-900 dark:text-white">
+              <div className="bg-[#0B0E14] border border-[#5C7CFA]/20 rounded-2xl p-6 text-center space-y-1.5">
+                <p className="text-[14.5px] font-semibold text-white">
                   No direct matches today for &ldquo;{query.trim()}&rdquo;
                 </p>
-                <p className="text-[12.5px] text-slate-600 dark:text-[#8E94A0]">
+                <p className="text-[12.5px] text-[#8E94A0]">
                   Tap the club above to open their full schedule &amp; predictions.
                 </p>
               </div>
@@ -288,12 +288,12 @@ export function SearchPageView({
         {similarMatches.length > 0 && (
           <section className="space-y-3">
             <div className="flex items-center gap-2 px-1">
-              <Sparkles className="w-4 h-4 text-emerald-600 dark:text-[#32D583]" />
-              <h2 className="text-[15px] font-display font-bold text-slate-900 dark:text-white">
+              <Sparkles className="w-4 h-4 text-[#5C7CFA]" />
+              <h2 className="text-[15px] font-display font-bold text-white">
                 {hasQuery ? 'Similar & Related Matches' : 'Today’s Matches (All Countries)'}
               </h2>
             </div>
-            <div className="bg-white dark:bg-[#15171A] border border-blue-200 dark:border-white/[0.08] rounded-2xl overflow-hidden shadow-sm">
+            <div className="bg-[#0B0E14] border border-[#5C7CFA]/20 rounded-2xl overflow-hidden">
               {similarMatches.map((m) => (
                 <MatchRow
                   key={m.id}

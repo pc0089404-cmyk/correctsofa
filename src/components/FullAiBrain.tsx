@@ -431,18 +431,18 @@ function renderStars(stars: number) {
       {Array.from({ length: 5 }).map((_, i) => (
         <Star
           key={i}
-          className={`w-3 h-3 ${i < full ? 'fill-[#FDB022] text-[#FDB022]' : stars - i >= 0.4 ? 'fill-[#FDB022]/60 text-[#FDB022]' : 'text-slate-300 dark:text-[#3A3F4A]'}`}
+          className={`w-3 h-3 ${i < full ? 'fill-[#FDB022] text-[#FDB022]' : stars - i >= 0.4 ? 'fill-[#FDB022]/60 text-[#FDB022]' : 'text-[#2A3142]'}`}
         />
       ))}
-      <span className="ml-1 text-[11px] font-bold text-slate-900 dark:text-[#F1F3F5] font-mono-num">{stars.toFixed(1)}</span>
+      <span className="ml-1 text-[11px] font-bold text-[#F1F3F5] font-mono-num">{stars.toFixed(1)}</span>
     </span>
   );
 }
 
 function probabilityBarColor(prob: number): string {
-  if (prob >= 76) return 'bg-[#12B76A] dark:bg-[#32D583]';
-  if (prob >= 62) return 'bg-[#2563EB] dark:bg-[#5C7CFA]';
-  return 'bg-[#F59E0B] dark:bg-[#FDB022]';
+  if (prob >= 76) return 'bg-[#5C7CFA]';
+  if (prob >= 62) return 'bg-[#758EFF]';
+  return 'bg-[#4C6EF5]/75';
 }
 
 interface FullAiBrainProps {
@@ -473,6 +473,7 @@ export function FullAiBrain({
 
   useEffect(() => {
     const saved = loadSavedAi(match.id, selectedModelId) || loadLatestSavedAi(match.id);
+    if (saved && saved.modelId) setSelectedModelId(saved.modelId);
     setResult(saved);
     setAnalyzing(false);
   }, [match.id]);
@@ -571,29 +572,35 @@ export function FullAiBrain({
 
   const ftResultStr = `${match.home.score}-${match.away.score}`;
   const ftExactWon = isPost && result ? result.predictedFullTime.replace(/\s+/g, '') === ftResultStr : false;
+  const htResultStr =
+    lockedFirstHalf ||
+    (match.home.firstHalfScore !== null && match.away.firstHalfScore !== null
+      ? `${match.home.firstHalfScore}-${match.away.firstHalfScore}`
+      : '');
+  const htExactWon = isPost && result && htResultStr ? result.predictedFirstHalf.replace(/\s+/g, '') === htResultStr : false;
 
   return (
     <div className="w-full max-w-full min-w-0 space-y-4 overflow-hidden">
       {/* Model Picker Header Card */}
-      <div className="bg-white dark:bg-[#15171A] border border-blue-200 dark:border-white/[0.08] rounded-2xl p-4 sm:p-5 space-y-4 overflow-hidden shadow-sm dark:shadow-none">
+      <div className="bg-[#0B0E14] border border-[#5C7CFA]/20 rounded-2xl p-4 sm:p-5 space-y-4 overflow-hidden">
         <div className="flex flex-wrap items-start justify-between gap-2.5 min-w-0">
           <div className="min-w-0 flex-1">
-            <div className="inline-flex items-center gap-1.5 text-blue-600 dark:text-[#5C7CFA] text-[11.5px] font-bold uppercase tracking-wider">
+            <div className="inline-flex items-center gap-1.5 text-[#8DA2FF] text-[11.5px] font-bold uppercase tracking-wider">
               <Brain className="w-4 h-4 shrink-0" />
               <span className="break-words">
                 {isPost ? 'Full AI · Post-Match Result Check' : 'Full AI Brain · Live Google Search'}
               </span>
             </div>
-            <h3 className="text-[16px] sm:text-[17px] font-display font-bold text-slate-900 dark:text-white mt-1 break-words leading-snug">
+            <h3 className="text-[16px] sm:text-[17px] font-display font-bold text-white mt-1 break-words leading-snug">
               {match.home.shortName} vs {match.away.shortName}
             </h3>
-            <p className="text-[12.5px] text-slate-600 dark:text-[#8E94A0] mt-1 leading-relaxed break-words">
+            <p className="text-[12.5px] text-[#8E94A0] mt-1 leading-relaxed break-words">
               {isPost
                 ? `Match finished ${match.home.score} - ${match.away.score}. Shows saved AI predictions and grades each pick WIN or LOSE.`
                 : 'Checks real squad data, injuries, and Google Search live news before predicting. Each AI model gives its own prediction.'}
             </p>
           </div>
-          <span className="px-2.5 py-1 rounded-full bg-emerald-50 dark:bg-[#32D583]/15 border border-emerald-200 dark:border-[#32D583]/35 text-emerald-700 dark:text-[#32D583] text-[10.5px] font-bold shrink-0 whitespace-nowrap">
+          <span className="px-2.5 py-1 rounded-full bg-[#121A2E] border border-[#5C7CFA]/35 text-[#8DA2FF] text-[10.5px] font-bold shrink-0 whitespace-nowrap">
             {FULL_AI_MODELS.length} AI Models
           </span>
         </div>
@@ -603,27 +610,27 @@ export function FullAiBrain({
           <button
             type="button"
             onClick={() => setPickerOpen((v) => !v)}
-            className="w-full flex items-center justify-between gap-3 px-4 py-3.5 rounded-xl bg-blue-50/70 dark:bg-[#0E1014] border border-blue-200 dark:border-white/[0.12] hover:border-blue-500 dark:hover:border-[#5C7CFA]/60 transition-colors cursor-pointer text-left min-w-0 overflow-hidden"
+            className="w-full flex items-center justify-between gap-3 px-4 py-3.5 rounded-xl bg-[#06080C] border border-[#5C7CFA]/25 hover:border-[#5C7CFA]/60 transition-colors cursor-pointer text-left min-w-0 overflow-hidden"
           >
             <div className="min-w-0 flex-1">
               <div className="flex items-center gap-2 flex-wrap">
-                <span className="text-[14px] font-bold text-slate-900 dark:text-white break-words">{selectedModel.name}</span>
-                <span className="px-1.5 py-0.5 rounded bg-blue-100 dark:bg-[#5C7CFA]/20 text-blue-700 dark:text-[#9FB2FF] text-[10px] font-bold uppercase shrink-0">
+                <span className="text-[14px] font-bold text-white break-words">{selectedModel.name}</span>
+                <span className="px-1.5 py-0.5 rounded bg-[#121A2E] border border-[#5C7CFA]/30 text-[#8DA2FF] text-[10px] font-bold uppercase shrink-0">
                   {selectedModel.badge}
                 </span>
               </div>
               <div className="flex items-center gap-2 flex-wrap mt-1">
                 {renderStars(selectedModel.stars)}
-                <span className="text-[11.5px] text-slate-600 dark:text-[#8E94A0] break-words">{selectedModel.provider}</span>
+                <span className="text-[11.5px] text-[#8E94A0] break-words">{selectedModel.provider}</span>
               </div>
             </div>
             <ChevronDown
-              className={`w-5 h-5 text-slate-500 dark:text-[#8E94A0] shrink-0 transition-transform ${pickerOpen ? 'rotate-180' : ''}`}
+              className={`w-5 h-5 text-[#8DA2FF] shrink-0 transition-transform ${pickerOpen ? 'rotate-180' : ''}`}
             />
           </button>
 
           {pickerOpen && (
-            <div className="mt-2 rounded-2xl bg-white dark:bg-[#0E1014] border border-blue-200 dark:border-white/[0.12] overflow-hidden divide-y divide-blue-100 dark:divide-white/[0.06] max-h-[340px] overflow-y-auto shadow-xl">
+            <div className="mt-2 rounded-2xl bg-[#06080C] border border-[#5C7CFA]/25 overflow-hidden divide-y divide-[#5C7CFA]/15 max-h-[340px] overflow-y-auto shadow-xl">
               {FULL_AI_MODELS.map((m) => {
                 const isSelected = m.id === selectedModelId;
                 return (
@@ -632,22 +639,22 @@ export function FullAiBrain({
                     type="button"
                     onClick={() => handleSelectModel(m.id)}
                     className={`w-full flex items-start justify-between gap-3 px-4 py-3.5 text-left transition-colors cursor-pointer min-w-0 ${
-                      isSelected ? 'bg-blue-50 dark:bg-[#5C7CFA]/15' : 'hover:bg-slate-50 dark:hover:bg-white/[0.04]'
+                      isSelected ? 'bg-[#121A2E]' : 'hover:bg-[#0B0E14]'
                     }`}
                   >
                     <div className="min-w-0 flex-1 space-y-1">
                       <div className="flex items-center gap-2 flex-wrap">
-                        <span className="text-[13.5px] font-bold text-slate-900 dark:text-white break-words">{m.name}</span>
-                        <span className="text-[10.5px] text-slate-500 dark:text-[#8E94A0] break-words">{m.provider}</span>
-                        <span className="px-1.5 py-0.5 rounded bg-slate-100 dark:bg-white/[0.08] text-slate-700 dark:text-[#D1D5DB] text-[9.5px] font-bold uppercase shrink-0">
+                        <span className="text-[13.5px] font-bold text-white break-words">{m.name}</span>
+                        <span className="text-[10.5px] text-[#8E94A0] break-words">{m.provider}</span>
+                        <span className="px-1.5 py-0.5 rounded bg-[#0B0E14] border border-[#5C7CFA]/20 text-[#9FB2FF] text-[9.5px] font-bold uppercase shrink-0">
                           {m.badge}
                         </span>
                       </div>
                       {renderStars(m.stars)}
-                      <p className="text-[11.5px] text-slate-600 dark:text-[#8E94A0] leading-snug break-words">{m.specialty}</p>
+                      <p className="text-[11.5px] text-[#8E94A0] leading-snug break-words">{m.specialty}</p>
                     </div>
                     {isSelected && (
-                      <span className="w-6 h-6 rounded-full bg-emerald-500 dark:bg-[#32D583] text-white dark:text-[#052E16] inline-flex items-center justify-center shrink-0 mt-1">
+                      <span className="w-6 h-6 rounded-full bg-[#5C7CFA] text-white inline-flex items-center justify-center shrink-0 mt-1">
                         <Check className="w-3.5 h-3.5 stroke-[3]" />
                       </span>
                     )}
@@ -663,7 +670,7 @@ export function FullAiBrain({
           type="button"
           onClick={handleRunAnalysis}
           disabled={analyzing}
-          className="w-full py-3.5 px-5 rounded-xl bg-gradient-to-r from-blue-600 to-emerald-500 dark:from-[#5C7CFA] dark:to-[#32D583] hover:opacity-95 disabled:opacity-70 text-white font-display font-bold text-[14.5px] inline-flex items-center justify-center gap-2.5 transition-all active:scale-[0.99] cursor-pointer shadow-[0_6px_24px_rgba(37,99,235,0.28)]"
+          className="w-full py-3.5 px-5 rounded-xl bg-[#5C7CFA] hover:bg-[#4C6EF5] disabled:opacity-70 text-white font-display font-bold text-[14.5px] inline-flex items-center justify-center gap-2.5 transition-all active:scale-[0.99] cursor-pointer shadow-[0_6px_24px_rgba(92,124,250,0.3)]"
         >
           <Sparkles className="w-4 h-4 shrink-0" />
           <span>
@@ -680,18 +687,18 @@ export function FullAiBrain({
         </button>
       </div>
 
-      {/* Rotating Green Checkmark Analysing Animation */}
+      {/* Rotating Blue Checkmark Analysing Animation */}
       {analyzing && (
-        <div className="bg-white dark:bg-[#15171A] border border-emerald-300 dark:border-[#32D583]/30 rounded-2xl p-6 sm:p-8 flex flex-col items-center justify-center text-center space-y-4 overflow-hidden shadow-sm dark:shadow-none">
+        <div className="bg-[#0B0E14] border border-[#5C7CFA]/30 rounded-2xl p-6 sm:p-8 flex flex-col items-center justify-center text-center space-y-4 overflow-hidden">
           <div className="relative w-16 h-16 flex items-center justify-center shrink-0">
-            <div className="absolute inset-0 rounded-full border-4 border-emerald-500/20 border-t-emerald-500 dark:border-[#32D583]/20 dark:border-t-[#32D583] animate-spin" />
-            <div className="w-11 h-11 rounded-full bg-emerald-50 dark:bg-[#32D583]/15 border border-emerald-300 dark:border-[#32D583]/50 flex items-center justify-center animate-pulse">
-              <Check className="w-6 h-6 text-emerald-600 dark:text-[#32D583] stroke-[3]" />
+            <div className="absolute inset-0 rounded-full border-4 border-[#5C7CFA]/20 border-t-[#5C7CFA] animate-spin" />
+            <div className="w-11 h-11 rounded-full bg-[#121A2E] border border-[#5C7CFA]/45 flex items-center justify-center animate-pulse">
+              <Check className="w-6 h-6 text-[#8DA2FF] stroke-[3]" />
             </div>
           </div>
           <div className="min-w-0 max-w-full">
-            <p className="text-[15.5px] font-display font-bold text-slate-900 dark:text-white">Analysing with {selectedModel.name}...</p>
-            <p className="text-[12.5px] text-emerald-700 dark:text-[#32D583] font-medium mt-1 break-words leading-snug">{progressText}</p>
+            <p className="text-[15.5px] font-display font-bold text-white">Analysing with {selectedModel.name}...</p>
+            <p className="text-[12.5px] text-[#8DA2FF] font-medium mt-1 break-words leading-snug">{progressText}</p>
           </div>
         </div>
       )}
@@ -701,21 +708,21 @@ export function FullAiBrain({
         <div className="space-y-4 min-w-0">
           {/* Post-Match Win/Lose Scoreboard */}
           {isPost && winLossSummary && (
-            <div className="rounded-2xl bg-blue-50 dark:bg-[#121622] border border-blue-200 dark:border-[#5C7CFA]/35 p-4 flex flex-wrap items-center justify-between gap-3">
+            <div className="rounded-2xl bg-[#0B0E14] border border-[#5C7CFA]/30 p-4 flex flex-wrap items-center justify-between gap-3">
               <div>
-                <p className="text-[12px] font-bold text-blue-700 dark:text-[#8DA2FF] uppercase tracking-wider">
+                <p className="text-[12px] font-bold text-[#8DA2FF] uppercase tracking-wider">
                   Final Result · {match.home.score} - {match.away.score}
                 </p>
-                <p className="text-[14px] font-bold text-slate-900 dark:text-white mt-0.5">
+                <p className="text-[14px] font-bold text-white mt-0.5">
                   Old AI Prediction graded against Full-Time stats
                 </p>
               </div>
               <div className="flex items-center gap-2 font-mono-num text-[13px] font-extrabold">
-                <span className="inline-flex items-center gap-1 px-3 py-1 rounded-xl bg-emerald-100 dark:bg-[#32D583]/20 text-emerald-700 dark:text-[#32D583]">
+                <span className="inline-flex items-center gap-1 px-3 py-1 rounded-xl bg-[#32D583]/20 text-[#32D583]">
                   <CheckCircle2 className="w-4 h-4" />
                   {winLossSummary.won} WON
                 </span>
-                <span className="inline-flex items-center gap-1 px-3 py-1 rounded-xl bg-red-100 dark:bg-[#F04438]/20 text-red-700 dark:text-[#F97066]">
+                <span className="inline-flex items-center gap-1 px-3 py-1 rounded-xl bg-[#F04438]/20 text-[#F97066]">
                   <XCircle className="w-4 h-4" />
                   {winLossSummary.lost} LOST
                 </span>
@@ -724,9 +731,9 @@ export function FullAiBrain({
           )}
 
           {/* Headline Summary Card */}
-          <div className="bg-white dark:bg-[#15171A] border border-emerald-200 dark:border-[#32D583]/30 rounded-2xl p-4 sm:p-5 space-y-3.5 overflow-hidden shadow-sm dark:shadow-none">
+          <div className="bg-[#0B0E14] border border-[#5C7CFA]/25 rounded-2xl p-4 sm:p-5 space-y-3.5 overflow-hidden">
             <div className="flex flex-wrap items-center justify-between gap-2 min-w-0">
-              <div className="inline-flex items-center gap-1.5 text-emerald-700 dark:text-[#32D583] text-[12px] font-bold min-w-0">
+              <div className="inline-flex items-center gap-1.5 text-[#8DA2FF] text-[12px] font-bold min-w-0">
                 <Check className="w-4 h-4 stroke-[3] shrink-0" />
                 <span className="break-words">{result.modelName}</span>
               </div>
@@ -735,49 +742,54 @@ export function FullAiBrain({
 
             <div className="flex flex-wrap items-center gap-2">
               {result.googleGrounded && (
-                <div className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full bg-blue-50 dark:bg-[#5C7CFA]/15 border border-blue-200 dark:border-[#5C7CFA]/35 text-blue-700 dark:text-[#9FB2FF] text-[11px] font-bold">
+                <div className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full bg-[#121A2E] border border-[#5C7CFA]/35 text-[#8DA2FF] text-[11px] font-bold">
                   <Globe className="w-3.5 h-3.5 shrink-0" />
                   <span>Grounded with Google Search</span>
                 </div>
               )}
               {isPost && (
-                <span className="text-[11px] font-semibold text-slate-500 dark:text-[#8E94A0]">
+                <span className="text-[11px] font-semibold text-[#8E94A0]">
                   Saved {new Date(result.analyzedAt).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}
                 </span>
               )}
             </div>
 
-            <p className="text-[13px] sm:text-[13.5px] text-slate-700 dark:text-[#E5E7EB] leading-relaxed break-words">
+            <p className="text-[13px] sm:text-[13.5px] text-[#C4CBD6] leading-relaxed break-words">
               {result.summary}
             </p>
 
             <div className="grid grid-cols-2 sm:grid-cols-4 gap-2.5 pt-1">
-              <div className="rounded-xl bg-blue-50/60 dark:bg-[#0E1014] border border-blue-100 dark:border-white/[0.06] p-3 text-center min-w-0">
-                <span className="block text-[10.5px] text-slate-500 dark:text-[#8E94A0] font-semibold">Full-Time</span>
-                <span className="block text-[17px] font-mono-num font-extrabold text-slate-900 dark:text-white mt-0.5">
+              <div className="rounded-xl bg-[#06080C] border border-[#5C7CFA]/20 p-3 text-center min-w-0">
+                <span className="block text-[10.5px] text-[#8E94A0] font-semibold">Full-Time</span>
+                <span className="block text-[17px] font-mono-num font-extrabold text-white mt-0.5">
                   {result.predictedFullTime}
                 </span>
                 {isPost && (
-                  <span className={`inline-block mt-1 text-[10px] font-extrabold ${ftExactWon ? 'text-emerald-600 dark:text-[#32D583]' : 'text-red-600 dark:text-[#F97066]'}`}>
+                  <span className={`inline-block mt-1 text-[10px] font-extrabold ${ftExactWon ? 'text-[#32D583]' : 'text-[#F97066]'}`}>
                     {ftExactWon ? 'WIN' : `LOSE (${ftResultStr})`}
                   </span>
                 )}
               </div>
-              <div className="rounded-xl bg-blue-50/60 dark:bg-[#0E1014] border border-blue-100 dark:border-white/[0.06] p-3 text-center min-w-0">
-                <span className="block text-[10.5px] text-slate-500 dark:text-[#8E94A0] font-semibold">1st Half</span>
-                <span className="block text-[17px] font-mono-num font-extrabold text-blue-600 dark:text-[#9FB2FF] mt-0.5">
+              <div className="rounded-xl bg-[#06080C] border border-[#5C7CFA]/20 p-3 text-center min-w-0">
+                <span className="block text-[10.5px] text-[#8E94A0] font-semibold">1st Half</span>
+                <span className="block text-[17px] font-mono-num font-extrabold text-[#9FB2FF] mt-0.5">
                   {result.predictedFirstHalf}
                 </span>
+                {isPost && htResultStr && (
+                  <span className={`inline-block mt-1 text-[10px] font-extrabold ${htExactWon ? 'text-[#32D583]' : 'text-[#F97066]'}`}>
+                    {htExactWon ? 'WIN' : `LOSE (${htResultStr})`}
+                  </span>
+                )}
               </div>
-              <div className="rounded-xl bg-blue-50/60 dark:bg-[#0E1014] border border-blue-100 dark:border-white/[0.06] p-3 text-center min-w-0">
-                <span className="block text-[10.5px] text-slate-500 dark:text-[#8E94A0] font-semibold">Exp Corners</span>
-                <span className="block text-[17px] font-mono-num font-extrabold text-emerald-600 dark:text-[#32D583] mt-0.5">
+              <div className="rounded-xl bg-[#06080C] border border-[#5C7CFA]/20 p-3 text-center min-w-0">
+                <span className="block text-[10.5px] text-[#8E94A0] font-semibold">Exp Corners</span>
+                <span className="block text-[17px] font-mono-num font-extrabold text-[#8DA2FF] mt-0.5">
                   {result.expectedCorners}
                 </span>
               </div>
-              <div className="rounded-xl bg-blue-50/60 dark:bg-[#0E1014] border border-blue-100 dark:border-white/[0.06] p-3 text-center min-w-0">
-                <span className="block text-[10.5px] text-slate-500 dark:text-[#8E94A0] font-semibold">Exp Goal Kicks</span>
-                <span className="block text-[17px] font-mono-num font-extrabold text-amber-600 dark:text-[#FDB022] mt-0.5">
+              <div className="rounded-xl bg-[#06080C] border border-[#5C7CFA]/20 p-3 text-center min-w-0">
+                <span className="block text-[10.5px] text-[#8E94A0] font-semibold">Exp Goal Kicks</span>
+                <span className="block text-[17px] font-mono-num font-extrabold text-[#C5D2FF] mt-0.5">
                   {result.expectedGoalKicks}
                 </span>
               </div>
@@ -786,12 +798,12 @@ export function FullAiBrain({
 
           {/* Injury & Availability Notes */}
           {result.injuryNotes && result.injuryNotes.length > 0 && (
-            <div className="bg-amber-50 dark:bg-[#1B170F] border border-amber-200 dark:border-[#FDB022]/30 rounded-2xl p-4 space-y-2 overflow-hidden">
-              <div className="flex items-center gap-2 text-amber-800 dark:text-[#FDB022] font-bold text-[13px]">
+            <div className="bg-[#0B0F1A] border border-[#5C7CFA]/30 rounded-2xl p-4 space-y-2 overflow-hidden">
+              <div className="flex items-center gap-2 text-[#8DA2FF] font-bold text-[13px]">
                 <ShieldAlert className="w-4 h-4 shrink-0" />
                 <span>Injury &amp; Team News Checked</span>
               </div>
-              <ul className="space-y-1 text-[12px] text-amber-900 dark:text-[#E5D5B0] list-disc list-inside">
+              <ul className="space-y-1 text-[12px] text-[#C5D2FF] list-disc list-inside">
                 {result.injuryNotes.map((n, i) => (
                   <li key={i} className="break-words leading-snug">{n}</li>
                 ))}
@@ -801,9 +813,9 @@ export function FullAiBrain({
 
           {/* Real Verified Player Props */}
           {result.playerProps.length > 0 ? (
-            <div className="bg-white dark:bg-[#15171A] border border-blue-200 dark:border-white/[0.08] rounded-2xl p-4 sm:p-5 space-y-3 overflow-hidden shadow-sm dark:shadow-none">
-              <div className="flex items-center gap-2 text-slate-900 dark:text-white font-display font-bold text-[14.5px]">
-                <Target className="w-4 h-4 text-amber-500 dark:text-[#FDB022] shrink-0" />
+            <div className="bg-[#0B0E14] border border-[#5C7CFA]/20 rounded-2xl p-4 sm:p-5 space-y-3 overflow-hidden">
+              <div className="flex items-center gap-2 text-white font-display font-bold text-[14.5px]">
+                <Target className="w-4 h-4 text-[#8DA2FF] shrink-0" />
                 <span className="break-words">Verified Active Player Props (Injured Excluded)</span>
               </div>
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
@@ -812,31 +824,31 @@ export function FullAiBrain({
                   return (
                     <div
                       key={`${pp.player}-${pp.market}-${idx}`}
-                      className="rounded-xl bg-blue-50/50 dark:bg-[#0E1014] border border-blue-100 dark:border-white/[0.07] p-3.5 space-y-2 min-w-0 overflow-hidden"
+                      className="rounded-xl bg-[#06080C] border border-[#5C7CFA]/15 p-3.5 space-y-2 min-w-0 overflow-hidden"
                     >
                       <div className="flex items-start justify-between gap-2 min-w-0">
                         <div className="min-w-0 flex-1">
-                          <p className="text-[13.5px] font-bold text-slate-900 dark:text-white break-words leading-snug">{pp.player}</p>
-                          <p className="text-[11.5px] text-slate-500 dark:text-[#8E94A0] break-words leading-snug mt-0.5">
+                          <p className="text-[13.5px] font-bold text-white break-words leading-snug">{pp.player}</p>
+                          <p className="text-[11.5px] text-[#8E94A0] break-words leading-snug mt-0.5">
                             {pp.teamName} · {pp.market}
                           </p>
                         </div>
                         <div className="flex flex-col items-end gap-1 shrink-0">
-                          <span className="text-[14px] font-mono-num font-extrabold text-emerald-600 dark:text-[#32D583]">
+                          <span className="text-[14px] font-mono-num font-extrabold text-[#8DA2FF]">
                             {pp.probability}%
                           </span>
                           {pg && (
                             <span className={`px-2 py-0.5 rounded text-[10px] font-extrabold ${
                               pg === 'WIN'
-                                ? 'bg-emerald-100 dark:bg-[#32D583]/20 text-emerald-700 dark:text-[#32D583]'
-                                : 'bg-red-100 dark:bg-[#F04438]/20 text-red-700 dark:text-[#F97066]'
+                                ? 'bg-[#32D583]/20 text-[#32D583]'
+                                : 'bg-[#F04438]/20 text-[#F97066]'
                             }`}>
                               {pg}
                             </span>
                           )}
                         </div>
                       </div>
-                      <div className="h-1.5 w-full rounded-full bg-blue-100 dark:bg-white/[0.08] overflow-hidden">
+                      <div className="h-1.5 w-full rounded-full bg-[#121A2E] overflow-hidden">
                         <div
                           className={`h-full rounded-full transition-all duration-500 ${probabilityBarColor(pp.probability)}`}
                           style={{ width: `${pp.probability}%` }}
@@ -848,7 +860,7 @@ export function FullAiBrain({
               </div>
             </div>
           ) : (
-            <div className="bg-white dark:bg-[#15171A] border border-blue-200 dark:border-white/[0.08] rounded-2xl p-4 text-[12.5px] text-slate-600 dark:text-[#8E94A0]">
+            <div className="bg-[#0B0E14] border border-[#5C7CFA]/20 rounded-2xl p-4 text-[12.5px] text-[#8E94A0]">
               No player scorer props shown because exact uninjured starting scorers were not confirmed on the live feed for this fixture.
             </div>
           )}
@@ -861,10 +873,10 @@ export function FullAiBrain({
               return (
                 <div
                   key={cat.key}
-                  className="bg-white dark:bg-[#15171A] border border-blue-200 dark:border-white/[0.08] rounded-2xl p-4 sm:p-5 space-y-3 overflow-hidden shadow-sm dark:shadow-none"
+                  className="bg-[#0B0E14] border border-[#5C7CFA]/20 rounded-2xl p-4 sm:p-5 space-y-3 overflow-hidden"
                 >
-                  <div className="flex items-center gap-2 text-slate-900 dark:text-white font-display font-bold text-[14.5px]">
-                    <TrendingUp className="w-4 h-4 text-blue-600 dark:text-[#5C7CFA] shrink-0" />
+                  <div className="flex items-center gap-2 text-white font-display font-bold text-[14.5px]">
+                    <TrendingUp className="w-4 h-4 text-[#8DA2FF] shrink-0" />
                     <span className="break-words">{cat.title}</span>
                   </div>
                   <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
@@ -876,20 +888,20 @@ export function FullAiBrain({
                           key={pick.id}
                           className={`rounded-xl p-3.5 space-y-2 min-w-0 overflow-hidden border ${
                             grade === 'WIN'
-                              ? 'bg-emerald-50/70 dark:bg-[#32D583]/[0.08] border-emerald-300 dark:border-[#32D583]/45'
+                              ? 'bg-[#32D583]/[0.08] border-[#32D583]/45'
                               : grade === 'LOSE'
-                                ? 'bg-red-50/70 dark:bg-[#F04438]/[0.08] border-red-300 dark:border-[#F04438]/40'
-                                : 'bg-blue-50/50 dark:bg-[#0E1014] border-blue-100 dark:border-white/[0.07]'
+                                ? 'bg-[#F04438]/[0.08] border-[#F04438]/40'
+                                : 'bg-[#06080C] border-[#5C7CFA]/15'
                           }`}
                         >
                           <div className="flex items-center justify-between gap-2 min-w-0">
-                            <span className="text-[11px] font-semibold text-slate-500 dark:text-[#8E94A0] break-words">{pick.market}</span>
+                            <span className="text-[11px] font-semibold text-[#8E94A0] break-words">{pick.market}</span>
                             {grade ? (
                               <span
                                 className={`inline-flex items-center gap-1 px-2 py-0.5 rounded text-[10px] font-extrabold uppercase shrink-0 ${
                                   grade === 'WIN'
-                                    ? 'bg-emerald-500 dark:bg-[#32D583] text-white dark:text-[#052E16]'
-                                    : 'bg-red-500 dark:bg-[#F04438] text-white'
+                                    ? 'bg-[#32D583] text-[#052E16]'
+                                    : 'bg-[#F04438] text-white'
                                 }`}
                               >
                                 {grade === 'WIN' ? 'WIN' : 'LOSE'}
@@ -897,11 +909,9 @@ export function FullAiBrain({
                             ) : (
                               <span
                                 className={`px-2 py-0.5 rounded text-[10px] font-extrabold uppercase shrink-0 ${
-                                  isUnder
-                                    ? 'bg-blue-100 dark:bg-[#5C7CFA]/20 text-blue-700 dark:text-[#9FB2FF]'
-                                    : pick.probability >= 72
-                                      ? 'bg-emerald-100 dark:bg-[#32D583]/20 text-emerald-700 dark:text-[#32D583]'
-                                      : 'bg-slate-200 dark:bg-white/[0.08] text-slate-700 dark:text-[#D1D5DB]'
+                                  isUnder || pick.probability >= 72
+                                    ? 'bg-[#121A2E] border border-[#5C7CFA]/30 text-[#8DA2FF]'
+                                    : 'bg-[#111829] text-[#C5D2FF]'
                                 }`}
                               >
                                 {pick.confidence}
@@ -909,14 +919,14 @@ export function FullAiBrain({
                             )}
                           </div>
                           <div className="flex items-start justify-between gap-2 min-w-0">
-                            <span className="text-[13.5px] font-bold text-slate-900 dark:text-white break-words leading-snug flex-1 min-w-0">
+                            <span className="text-[13.5px] font-bold text-white break-words leading-snug flex-1 min-w-0">
                               {pick.pick}
                             </span>
-                            <span className="text-[15px] font-mono-num font-extrabold text-emerald-600 dark:text-[#32D583] shrink-0">
+                            <span className="text-[15px] font-mono-num font-extrabold text-[#8DA2FF] shrink-0">
                               {pick.probability}%
                             </span>
                           </div>
-                          <div className="h-1.5 w-full rounded-full bg-blue-100 dark:bg-white/[0.08] overflow-hidden">
+                          <div className="h-1.5 w-full rounded-full bg-[#121A2E] overflow-hidden">
                             <div
                               className={`h-full rounded-full transition-all duration-500 ${probabilityBarColor(pick.probability)}`}
                               style={{ width: `${pick.probability}%` }}
@@ -933,9 +943,9 @@ export function FullAiBrain({
 
           {/* Live Google Search Sources Checked */}
           {result.googleSources && result.googleSources.length > 0 && (
-            <div className="bg-white dark:bg-[#15171A] border border-blue-200 dark:border-white/[0.08] rounded-2xl p-4 sm:p-5 space-y-3 overflow-hidden shadow-sm dark:shadow-none">
-              <div className="flex items-center gap-2 text-slate-900 dark:text-white font-display font-bold text-[14px]">
-                <Globe className="w-4 h-4 text-blue-600 dark:text-[#5C7CFA] shrink-0" />
+            <div className="bg-[#0B0E14] border border-[#5C7CFA]/20 rounded-2xl p-4 sm:p-5 space-y-3 overflow-hidden">
+              <div className="flex items-center gap-2 text-white font-display font-bold text-[14px]">
+                <Globe className="w-4 h-4 text-[#8DA2FF] shrink-0" />
                 <span className="break-words">Google Search Sources Checked</span>
               </div>
               <div className="space-y-2">
@@ -945,12 +955,12 @@ export function FullAiBrain({
                     href={src.url}
                     target="_blank"
                     rel="noopener noreferrer"
-                    className="flex items-start justify-between gap-2.5 p-3 rounded-xl bg-blue-50/50 dark:bg-[#0E1014] border border-blue-100 dark:border-white/[0.06] hover:border-blue-500 dark:hover:border-[#5C7CFA]/50 transition-colors min-w-0 overflow-hidden"
+                    className="flex items-start justify-between gap-2.5 p-3 rounded-xl bg-[#06080C] border border-[#5C7CFA]/15 hover:border-[#5C7CFA]/50 transition-colors min-w-0 overflow-hidden"
                   >
-                    <span className="text-[12px] text-slate-700 dark:text-[#C4CBD6] break-words leading-snug flex-1 min-w-0">
+                    <span className="text-[12px] text-[#C4CBD6] break-words leading-snug flex-1 min-w-0">
                       {src.title}
                     </span>
-                    <ExternalLink className="w-3.5 h-3.5 text-blue-600 dark:text-[#8DA2FF] shrink-0 mt-0.5" />
+                    <ExternalLink className="w-3.5 h-3.5 text-[#8DA2FF] shrink-0 mt-0.5" />
                   </a>
                 ))}
               </div>

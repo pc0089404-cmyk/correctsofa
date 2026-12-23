@@ -1,5 +1,5 @@
 @import "tailwindcss";
-@custom-variant dark (&:where(.dark, .dark *));
+@custom-variant dark (&:where(.dark, .dark *), &:is(.dark, .dark *));
 
 @layer base {
   :root {
@@ -7,11 +7,11 @@
     --font-sans: 'Plus Jakarta Sans', -apple-system, BlinkMacSystemFont, sans-serif;
     --font-mono: 'JetBrains Mono', ui-monospace, SFMono-Regular, monospace;
 
-    /* Pure Black / Dark Mode Tokens */
+    /* Pure Obsidian Black + Tiny Electric Blue Tokens */
     --cs-bg: #000000;
-    --cs-surface: #15171A;
-    --cs-surface-2: #0B0C0E;
-    --cs-border: rgba(255, 255, 255, 0.08);
+    --cs-surface: #0B0E14;
+    --cs-surface-2: #06080C;
+    --cs-border: rgba(92, 124, 250, 0.18);
     --cs-text: #FFFFFF;
     --cs-text-muted: #8E94A0;
     --cs-accent: #5C7CFA;
@@ -21,9 +21,9 @@
 
   .dark {
     --cs-bg: #000000;
-    --cs-surface: #15171A;
-    --cs-surface-2: #0B0C0E;
-    --cs-border: rgba(255, 255, 255, 0.08);
+    --cs-surface: #0B0E14;
+    --cs-surface-2: #06080C;
+    --cs-border: rgba(92, 124, 250, 0.18);
     --cs-text: #FFFFFF;
     --cs-text-muted: #8E94A0;
     --cs-accent: #5C7CFA;

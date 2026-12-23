@@ -22,18 +22,18 @@ export class ErrorBoundary extends React.Component<{ children: React.ReactNode }
   render() {
     if (this.state.hasError) {
       return (
-        <div className="min-h-screen flex items-center justify-center bg-[#F1F3F7] dark:bg-[#0D1117] p-6">
-          <div className="max-w-md w-full bg-white dark:bg-[#151B26] border border-slate-200 dark:border-[#252F42] rounded-xl p-6 text-center">
-            <h2 className="text-lg font-display font-bold text-slate-900 dark:text-white mb-2">
+        <div className="min-h-screen flex items-center justify-center bg-[#000000] p-6">
+          <div className="max-w-md w-full bg-[#0B0E14] border border-[#5C7CFA]/25 rounded-2xl p-6 text-center">
+            <h2 className="text-lg font-display font-bold text-white mb-2">
               Something went wrong
             </h2>
-            <p className="text-sm text-slate-600 dark:text-slate-400 mb-5 break-words">
+            <p className="text-sm text-[#8E94A0] mb-5 break-words">
               {this.state.message}
             </p>
             <button
               type="button"
               onClick={() => window.location.reload()}
-              className="px-4 py-2 text-sm font-semibold text-white bg-[#374DF5] hover:bg-[#2A3DE0] rounded-lg transition-colors"
+              className="px-4 py-2 text-sm font-semibold text-white bg-[#5C7CFA] hover:bg-[#4C6EF5] rounded-xl transition-colors cursor-pointer"
             >
               Reload CorrectSofa
             </button>

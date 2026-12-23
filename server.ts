@@ -1307,6 +1307,7 @@ async function startServer() {
         awayLineup: mapRoster(rosters[1]),
         incidents,
         h2hNotes,
+        lastFiveGames: lastFive.slice(0, 2),
       };
 
       const summaryTtl = matchState === 'post' ? 60_000 : 4_000;
@@ -1961,9 +1962,14 @@ async function startServer() {
       const clientScoreSig = typeof req.body?.scoreSig === 'string' ? req.body.scoreSig : '';
 
       const cacheKey = `consensus:${eventId}:${homeName.toLowerCase()}:${awayName.toLowerCase()}`;
+      const clientIndicatesPost = clientScoreSig.startsWith('post:');
       if (!forceRefresh) {
         const hit = consensusCache.get(cacheKey);
-        if (hit && Date.now() < hit.expiresAt) {
+        if (
+          hit &&
+          Date.now() < hit.expiresAt &&
+          !(clientIndicatesPost && !Boolean((hit.data as { isFinished?: boolean } | undefined)?.isFinished))
+        ) {
           res.json(hit.data);
           return;
         }
@@ -1999,14 +2005,21 @@ async function startServer() {
       const mlAway = impliedAmerican(pick?.moneyline?.away?.close?.odds ?? pick?.moneyline?.away?.open?.odds);
       const ouLine = typeof pick?.overUnder === 'number' && pick.overUnder >= 1.5 && pick.overUnder <= 5.5 ? pick.overUnder : null;
 
-      // Detect live / finished state directly from ESPN summary for result verification
+      // Detect live / finished state directly from ESPN summary (with clientScoreSig fallback)
       const headerComp = summaryJson?.header?.competitions?.[0];
-      const liveState = String(headerComp?.status?.type?.state || 'pre');
+      const liveState = String(headerComp?.status?.type?.state || (clientScoreSig.split(':')[0] || 'pre'));
       const liveComps: Record<string, any>[] = Array.isArray(headerComp?.competitors) ? headerComp.competitors : [];
       const hComp = liveComps.find((c) => c.homeAway === 'home');
       const aComp = liveComps.find((c) => c.homeAway === 'away');
-      const curH = liveState === 'in' || liveState === 'post' ? Number.parseInt(String(hComp?.score ?? '0'), 10) || 0 : 0;
-      const curA = liveState === 'in' || liveState === 'post' ? Number.parseInt(String(aComp?.score ?? '0'), 10) || 0 : 0;
+      const sigScoreParts = (clientScoreSig.split(':')[1] || '').split('-');
+      const curH =
+        liveComps.length > 0 && (liveState === 'in' || liveState === 'post')
+          ? Number.parseInt(String(hComp?.score ?? '0'), 10) || 0
+          : Number.parseInt(sigScoreParts[0] || '0', 10) || 0;
+      const curA =
+        liveComps.length > 0 && (liveState === 'in' || liveState === 'post')
+          ? Number.parseInt(String(aComp?.score ?? '0'), 10) || 0
+          : Number.parseInt(sigScoreParts[1] || '0', 10) || 0;
       const isFinished = liveState === 'post';
       const finalScore = isFinished ? `${curH}-${curA}` : null;
 
@@ -2023,11 +2036,23 @@ async function startServer() {
         baseTotal * Math.max(0.18, Math.min(0.84, 0.54 + tierDiff * 0.85)),
         baseTotal * Math.max(0.16, Math.min(0.82, 0.46 - tierDiff * 0.85))
       );
-      if (mlHome && mlAway && mlDraw) {
-        const sum = mlHome + mlDraw + mlAway;
-        const pH = mlHome / sum;
-        const pD = mlDraw / sum;
-        const pA = mlAway / sum;
+      if (mlHome && mlAway) {
+        let pH: number;
+        let pD: number;
+        let pA: number;
+        if (mlDraw) {
+          const sum = mlHome + mlDraw + mlAway;
+          pH = mlHome / sum;
+          pD = mlDraw / sum;
+          pA = mlAway / sum;
+        } else {
+          const sum2 = mlHome + mlAway;
+          const pH2 = mlHome / sum2;
+          const pA2 = mlAway / sum2;
+          pD = Math.max(0.14, 0.29 * (1 - Math.abs(pH2 - pA2)));
+          pH = pH2 * (1 - pD);
+          pA = pA2 * (1 - pD);
+        }
         const expH = Math.pow(Math.max(0.04, pH + pD * 0.5), 1.65);
         const expA = Math.pow(Math.max(0.04, pA + pD * 0.5), 1.65);
         const share = expH / (expH + expA);
@@ -2104,7 +2129,7 @@ async function startServer() {
           winnerPick: winner,
           bttsPick: btts,
           note,
-          isWon: null,
+          isWon: isFinished && finalScore ? ft === finalScore : null,
         };
       });
 
@@ -2165,12 +2190,12 @@ async function startServer() {
         googleGrounded: googleGrounding.googleGrounded,
         isFinished,
         finalScore,
-        consensusWon: null,
-        correctVotesCount: 0,
+        consensusWon,
+        correctVotesCount,
         updatedAt: new Date().toISOString(),
         status: 'ok' as const,
         message: isFinished
-          ? `Match finished ${finalScore} · Match predictions are closed.`
+          ? `Match finished ${finalScore} · ${correctVotesCount}/${votes.length} sites hit exact score.`
           : `${votes.length} web prediction models locked${googleGrounding.googleGrounded ? ' + Google Search' : ''}${hStats.games > 0 ? ` · ${hStats.games + aStats.games} recent matches` : ''}.`,
       };
 
@@ -2368,7 +2393,7 @@ async function startServer() {
 
   app.post('/api/matches/:eventId/ai-analysis', async (req: Request, res: Response) => {
     try {
-      const eventId = String(req.params.eventId || '').replace(/[^0-9]/g, '');
+      const eventId = String(req.params.eventId || '').replace(/[^a-zA-Z0-9_-]/g, '').slice(0, 40);
       const homeName = String(req.body?.homeName || 'Home').slice(0, 80);
       const awayName = String(req.body?.awayName || 'Away').slice(0, 80);
       const leagueName = String(req.body?.leagueName || 'Football').slice(0, 80);
@@ -3228,7 +3253,7 @@ Keep playerProps between 0 and 6 entries, strictly real CURRENT uninjured player
 
   app.post('/api/slips', requireAuth, (req: AuthedRequest, res: Response) => {
     const body = req.body || {};
-    const matchId = typeof body.matchId === 'string' && /^\d{1,20}$/.test(body.matchId) ? body.matchId : '';
+    const matchId = typeof body.matchId === 'string' && /^[a-zA-Z0-9_-]{1,36}$/.test(body.matchId) ? body.matchId : '';
     const matchLabel = typeof body.matchLabel === 'string' ? body.matchLabel.trim().slice(0, 120) : '';
     const leagueName = typeof body.leagueName === 'string' ? body.leagueName.trim().slice(0, 80) : '';
     const matchDate = typeof body.matchDate === 'string' ? body.matchDate.trim().slice(0, 40) : '';
@@ -3288,7 +3313,7 @@ Keep playerProps between 0 and 6 entries, strictly real CURRENT uninjured player
   });
 
   app.post('/api/favorites', requireAuth, (req: AuthedRequest, res: Response) => {
-    const matchId = typeof req.body?.matchId === 'string' && /^\d{1,20}$/.test(req.body.matchId) ? req.body.matchId : '';
+    const matchId = typeof req.body?.matchId === 'string' && /^[a-zA-Z0-9_-]{1,36}$/.test(req.body.matchId) ? req.body.matchId : '';
     if (!matchId) {
       res.status(400).json({ error: 'Invalid match ID' });
       return;

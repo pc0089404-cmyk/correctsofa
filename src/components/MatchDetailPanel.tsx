@@ -321,10 +321,10 @@ export function MatchDetailPanel({
     const sp = computeSetPiecePredictions(match, prediction);
 
     return (
-      <div className="rounded-3xl bg-[#15171A] border border-white/[0.07] p-5 space-y-4">
+      <div className="rounded-3xl bg-[#0B0E14] border border-[#5C7CFA]/20 p-5 space-y-4">
         <div className="flex items-center justify-between gap-2">
           <div className="flex items-center gap-2.5 min-w-0">
-            <div className="w-8 h-8 rounded-full bg-[#32D583]/15 flex items-center justify-center text-[#32D583] shrink-0">
+            <div className="w-8 h-8 rounded-full bg-[#121A2E] border border-[#5C7CFA]/30 flex items-center justify-center text-[#8DA2FF] shrink-0">
               <Flag className="w-4 h-4" />
             </div>
             <div className="min-w-0">
@@ -356,7 +356,7 @@ export function MatchDetailPanel({
         ) : (
           <div className="space-y-4">
             {/* Corner Kicks Live Count & Balanced Over/Under */}
-            <div className="rounded-2xl bg-[#0B0C0E] border border-white/[0.07] p-4 space-y-3">
+            <div className="rounded-2xl bg-[#06080C] border border-[#5C7CFA]/20 p-4 space-y-3">
               <div className="flex items-center justify-between text-[12px] font-semibold text-[#8E94A0]">
                 <span className="truncate max-w-[32%]">{match.home.shortName}</span>
                 <span className="text-white font-bold uppercase tracking-wider text-[11px]">Corner Kicks</span>
@@ -365,25 +365,25 @@ export function MatchDetailPanel({
               <div className="grid grid-cols-3 items-center text-center font-mono-num">
                 <div className="text-[22px] font-extrabold text-[#8DA2FF]">{cornersHome}</div>
                 <div className="flex flex-col items-center">
-                  <span className="px-3 py-1 rounded-full bg-white/[0.07] text-[13px] font-extrabold text-white">
+                  <span className="px-3 py-1 rounded-full bg-[#121A2E] border border-[#5C7CFA]/25 text-[13px] font-extrabold text-white">
                     Total {cornersTotal}
                   </span>
                 </div>
-                <div className="text-[22px] font-extrabold text-[#32D583]">{cornersAway}</div>
+                <div className="text-[22px] font-extrabold text-[#C5D2FF]">{cornersAway}</div>
               </div>
               <div className="flex h-2 gap-1 rounded-full overflow-hidden">
-                <div className="bg-white/[0.08] flex-1 flex justify-end overflow-hidden rounded-l-full">
-                  <div className="bg-[#758EFF] h-full rounded-l-full" style={{ width: `${cornersHome + cornersAway === 0 ? 50 : cornersHomePct}%` }} />
+                <div className="bg-[#121A2E] flex-1 flex justify-end overflow-hidden rounded-l-full">
+                  <div className="bg-[#5C7CFA] h-full rounded-l-full" style={{ width: `${cornersHome + cornersAway === 0 ? 50 : cornersHomePct}%` }} />
                 </div>
-                <div className="bg-white/[0.08] flex-1 flex justify-start overflow-hidden rounded-r-full">
-                  <div className="bg-[#32D583] h-full rounded-r-full" style={{ width: `${cornersHome + cornersAway === 0 ? 50 : 100 - cornersHomePct}%` }} />
+                <div className="bg-[#121A2E] flex-1 flex justify-start overflow-hidden rounded-r-full">
+                  <div className="bg-[#93B4FF] h-full rounded-r-full" style={{ width: `${cornersHome + cornersAway === 0 ? 50 : 100 - cornersHomePct}%` }} />
                 </div>
               </div>
 
-              <div className="pt-3 border-t border-white/[0.07] space-y-2.5">
+              <div className="pt-3 border-t border-[#5C7CFA]/15 space-y-2.5">
                 <div className="flex items-center justify-between text-[12px]">
                   <span className="font-bold text-white flex items-center gap-1.5">
-                    <TrendingUp className="w-3.5 h-3.5 text-[#32D583]" />
+                    <TrendingUp className="w-3.5 h-3.5 text-[#8DA2FF]" />
                     Corners Over / Under Model
                   </span>
                   <span className="text-[11px] text-[#8E94A0] font-mono-num">
@@ -404,32 +404,30 @@ export function MatchDetailPanel({
                         key={`ck-${line.label}`}
                         className={`rounded-xl p-2.5 border ${
                           grade === 'WIN'
-                            ? 'bg-emerald-50 dark:bg-[#32D583]/15 border-emerald-400 dark:border-[#32D583]/50 text-slate-900 dark:text-white'
+                            ? 'bg-[#32D583]/15 border-[#32D583]/50 text-white'
                             : grade === 'LOSE'
-                              ? 'bg-red-50 dark:bg-[#F04438]/12 border-red-300 dark:border-[#F04438]/40 text-slate-900 dark:text-white'
+                              ? 'bg-[#F04438]/12 border-[#F04438]/40 text-white'
                               : isPrimary
-                                ? isOver
-                                  ? 'bg-[#32D583]/12 border-[#32D583]/40 text-slate-900 dark:text-white'
-                                  : 'bg-[#5C7CFA]/15 border-[#758EFF]/45 text-slate-900 dark:text-white'
-                                : 'bg-blue-50/50 dark:bg-[#15171A] border-blue-100 dark:border-white/[0.06] text-slate-700 dark:text-[#C4CBD6]'
+                                ? 'bg-[#121A2E] border-[#5C7CFA]/50 text-white'
+                                : 'bg-[#0B0E14] border-[#5C7CFA]/15 text-[#C4CBD6]'
                         }`}
                       >
-                        <div className="text-[10.5px] font-bold text-slate-900 dark:text-white">
+                        <div className="text-[10.5px] font-bold text-white">
                           {isOver ? `Over ${line.label}` : `Under ${line.label}`}
                         </div>
-                        <div className={`text-[15px] font-extrabold mt-0.5 ${isOver ? 'text-emerald-600 dark:text-[#32D583]' : 'text-blue-600 dark:text-[#9FB2FF]'}`}>
+                        <div className={`text-[15px] font-extrabold mt-0.5 ${isPrimary ? 'text-[#8DA2FF]' : 'text-[#C5D2FF]'}`}>
                           {line.recommendedPct}%
                         </div>
                         {grade ? (
                           <div className={`mt-1 inline-block px-2 py-0.5 rounded text-[10px] font-extrabold ${
                             grade === 'WIN'
-                              ? 'bg-emerald-500 text-white dark:bg-[#32D583] dark:text-[#052E16]'
-                              : 'bg-red-500 text-white dark:bg-[#F04438]'
+                              ? 'bg-[#32D583] text-[#052E16]'
+                              : 'bg-[#F04438] text-white'
                           }`}>
                             {grade}
                           </div>
                         ) : (
-                          <div className="text-[9.5px] text-slate-500 dark:text-[#8E94A0] mt-1 font-sans">
+                          <div className="text-[9.5px] text-[#8E94A0] mt-1 font-sans">
                             O {line.overPct}% · U {line.underPct}%
                           </div>
                         )}
@@ -441,7 +439,7 @@ export function MatchDetailPanel({
             </div>
 
             {/* Goal Kicks Live Count & Balanced Over/Under */}
-            <div className="rounded-2xl bg-[#0B0C0E] border border-white/[0.07] p-4 space-y-3">
+            <div className="rounded-2xl bg-[#06080C] border border-[#5C7CFA]/20 p-4 space-y-3">
               <div className="flex items-center justify-between text-[12px] font-semibold text-[#8E94A0]">
                 <span className="truncate max-w-[32%]">{match.home.shortName}</span>
                 <span className="text-white font-bold uppercase tracking-wider text-[11px]">Goal Kicks</span>
@@ -452,18 +450,18 @@ export function MatchDetailPanel({
                   <div className="grid grid-cols-3 items-center text-center font-mono-num">
                     <div className="text-[22px] font-extrabold text-[#8DA2FF]">{gkHome}</div>
                     <div className="flex flex-col items-center">
-                      <span className="px-3 py-1 rounded-full bg-white/[0.07] text-[13px] font-extrabold text-white">
+                      <span className="px-3 py-1 rounded-full bg-[#121A2E] border border-[#5C7CFA]/25 text-[13px] font-extrabold text-white">
                         Total {gkTotal}
                       </span>
                     </div>
-                    <div className="text-[22px] font-extrabold text-[#32D583]">{gkAway}</div>
+                    <div className="text-[22px] font-extrabold text-[#C5D2FF]">{gkAway}</div>
                   </div>
                   <div className="flex h-2 gap-1 rounded-full overflow-hidden">
-                    <div className="bg-white/[0.08] flex-1 flex justify-end overflow-hidden rounded-l-full">
-                      <div className="bg-[#758EFF] h-full rounded-l-full" style={{ width: `${gkHome + gkAway === 0 ? 50 : gkHomePct}%` }} />
+                    <div className="bg-[#121A2E] flex-1 flex justify-end overflow-hidden rounded-l-full">
+                      <div className="bg-[#5C7CFA] h-full rounded-l-full" style={{ width: `${gkHome + gkAway === 0 ? 50 : gkHomePct}%` }} />
                     </div>
-                    <div className="bg-white/[0.08] flex-1 flex justify-start overflow-hidden rounded-r-full">
-                      <div className="bg-[#32D583] h-full rounded-r-full" style={{ width: `${gkHome + gkAway === 0 ? 50 : 100 - gkHomePct}%` }} />
+                    <div className="bg-[#121A2E] flex-1 flex justify-start overflow-hidden rounded-r-full">
+                      <div className="bg-[#93B4FF] h-full rounded-r-full" style={{ width: `${gkHome + gkAway === 0 ? 50 : 100 - gkHomePct}%` }} />
                     </div>
                   </div>
                 </>
@@ -475,7 +473,7 @@ export function MatchDetailPanel({
                 </div>
               )}
 
-              <div className="pt-3 border-t border-white/[0.07] space-y-2.5">
+              <div className="pt-3 border-t border-[#5C7CFA]/15 space-y-2.5">
                 <div className="flex items-center justify-between text-[12px]">
                   <span className="font-bold text-white flex items-center gap-1.5">
                     <TrendingUp className="w-3.5 h-3.5 text-[#8DA2FF]" />
@@ -499,32 +497,30 @@ export function MatchDetailPanel({
                         key={`gk-${line.label}`}
                         className={`rounded-xl p-2.5 border ${
                           grade === 'WIN'
-                            ? 'bg-emerald-50 dark:bg-[#32D583]/15 border-emerald-400 dark:border-[#32D583]/50 text-slate-900 dark:text-white'
+                            ? 'bg-[#32D583]/15 border-[#32D583]/50 text-white'
                             : grade === 'LOSE'
-                              ? 'bg-red-50 dark:bg-[#F04438]/12 border-red-300 dark:border-[#F04438]/40 text-slate-900 dark:text-white'
+                              ? 'bg-[#F04438]/12 border-[#F04438]/40 text-white'
                               : isPrimary
-                                ? isOver
-                                  ? 'bg-[#32D583]/12 border-[#32D583]/40 text-slate-900 dark:text-white'
-                                  : 'bg-[#5C7CFA]/15 border-[#758EFF]/45 text-slate-900 dark:text-white'
-                                : 'bg-blue-50/50 dark:bg-[#15171A] border-blue-100 dark:border-white/[0.06] text-slate-700 dark:text-[#C4CBD6]'
+                                ? 'bg-[#121A2E] border-[#5C7CFA]/50 text-white'
+                                : 'bg-[#0B0E14] border-[#5C7CFA]/15 text-[#C4CBD6]'
                         }`}
                       >
-                        <div className="text-[10.5px] font-bold text-slate-900 dark:text-white">
+                        <div className="text-[10.5px] font-bold text-white">
                           {isOver ? `Over ${line.label}` : `Under ${line.label}`}
                         </div>
-                        <div className={`text-[15px] font-extrabold mt-0.5 ${isOver ? 'text-emerald-600 dark:text-[#32D583]' : 'text-blue-600 dark:text-[#9FB2FF]'}`}>
+                        <div className={`text-[15px] font-extrabold mt-0.5 ${isPrimary ? 'text-[#8DA2FF]' : 'text-[#C5D2FF]'}`}>
                           {line.recommendedPct}%
                         </div>
                         {grade ? (
                           <div className={`mt-1 inline-block px-2 py-0.5 rounded text-[10px] font-extrabold ${
                             grade === 'WIN'
-                              ? 'bg-emerald-500 text-white dark:bg-[#32D583] dark:text-[#052E16]'
-                              : 'bg-red-500 text-white dark:bg-[#F04438]'
+                              ? 'bg-[#32D583] text-[#052E16]'
+                              : 'bg-[#F04438] text-white'
                           }`}>
                             {grade}
                           </div>
                         ) : (
-                          <div className="text-[9.5px] text-slate-500 dark:text-[#8E94A0] mt-1 font-sans">
+                          <div className="text-[9.5px] text-[#8E94A0] mt-1 font-sans">
                             O {line.overPct}% · U {line.underPct}%
                           </div>
                         )}
@@ -556,8 +552,8 @@ export function MatchDetailPanel({
     // When a match has ended, close all match predictions and leave ONLY Corners & Goal Kicks open
     if (isPost) {
       return (
-        <div className="rounded-3xl bg-[#15171A] border border-white/[0.08] p-7 text-center space-y-4">
-          <div className="w-12 h-12 rounded-full bg-white/[0.06] border border-white/[0.1] mx-auto flex items-center justify-center text-[#8E94A0]">
+        <div className="rounded-3xl bg-[#0B0E14] border border-[#5C7CFA]/20 p-7 text-center space-y-4">
+          <div className="w-12 h-12 rounded-full bg-[#121A2E] border border-[#5C7CFA]/25 mx-auto flex items-center justify-center text-[#8DA2FF]">
             <AlertCircle className="w-6 h-6" />
           </div>
           <div className="space-y-1">
@@ -571,7 +567,7 @@ export function MatchDetailPanel({
           <button
             type="button"
             onClick={() => setTab('corners')}
-            className="inline-flex items-center gap-2 px-5 py-2.5 rounded-xl bg-[#32D583]/15 border border-[#32D583]/40 text-[#32D583] text-[13.5px] font-bold hover:bg-[#32D583]/25 transition-colors cursor-pointer"
+            className="inline-flex items-center gap-2 px-5 py-2.5 rounded-xl bg-[#121A2E] border border-[#5C7CFA]/40 text-[#8DA2FF] text-[13.5px] font-bold hover:bg-[#5C7CFA]/20 transition-colors cursor-pointer"
           >
             <Flag className="w-4 h-4" />
             <span>View Corners &amp; Goal Kicks</span>
@@ -585,7 +581,7 @@ export function MatchDetailPanel({
 
         {/* Live In-Play Status Banner */}
         {isLive && (
-          <div className="rounded-3xl p-4 sm:p-5 bg-[#15171A] border border-white/[0.09] flex items-center justify-between gap-3">
+          <div className="rounded-3xl p-4 sm:p-5 bg-[#0B0E14] border border-[#5C7CFA]/25 flex items-center justify-between gap-3">
             <div className="flex items-center gap-3 min-w-0">
               <div className="w-10 h-10 rounded-full bg-[#F04438]/15 flex items-center justify-center text-[#F04438] shrink-0">
                 <Activity className="w-5 h-5 animate-pulse" />
@@ -596,7 +592,7 @@ export function MatchDetailPanel({
                     <span className="w-2 h-2 rounded-full bg-[#F04438] animate-ping" />
                     Live Match In-Play
                   </span>
-                  <span className="text-[11px] px-2 py-0.5 rounded-full bg-white/[0.08] text-[#C4CBD6] font-mono-num font-bold">
+                  <span className="text-[11px] px-2 py-0.5 rounded-full bg-[#121A2E] border border-[#5C7CFA]/20 text-[#C4CBD6] font-mono-num font-bold">
                     Current {match.home.score} - {match.away.score}
                   </span>
                 </div>
@@ -611,7 +607,7 @@ export function MatchDetailPanel({
           </div>
         )}
         {/* Compact Sub-Tabs for Correct Score so there is NO long scrolling! */}
-        <div className="bg-[#15171A] border border-white/[0.07] rounded-2xl p-1 grid grid-cols-4 gap-1">
+        <div className="bg-[#0B0E14] border border-[#5C7CFA]/20 rounded-2xl p-1 grid grid-cols-4 gap-1">
           {([
             { id: 'scores', label: 'Scores' },
             { id: 'markets', label: 'Markets' },
@@ -625,7 +621,7 @@ export function MatchDetailPanel({
               className={`min-h-[40px] px-2 rounded-xl text-[12.5px] font-bold whitespace-nowrap transition-colors cursor-pointer ${
                 predTab === st.id
                   ? 'bg-[#5C7CFA] text-white'
-                  : 'text-[#8E94A0] hover:text-white hover:bg-white/[0.04]'
+                  : 'text-[#8E94A0] hover:text-white hover:bg-[#121A2E]'
               }`}
             >
               {st.label}
@@ -636,10 +632,10 @@ export function MatchDetailPanel({
         {/* SUB-TAB 1: SCORES (1H / 2H / FT + Breakdown + Top Matrix) */}
         {predTab === 'scores' && (
           <div className="space-y-3.5">
-            <div className="rounded-3xl bg-[#15171A] border border-white/[0.07] p-4 sm:p-5 space-y-4">
+            <div className="rounded-3xl bg-[#0B0E14] border border-[#5C7CFA]/20 p-4 sm:p-5 space-y-4">
               <div className="flex items-center justify-between gap-2.5">
                 <div className="flex items-center gap-3 min-w-0">
-                  <div className="w-9 h-9 rounded-full bg-[#5C7CFA]/20 flex items-center justify-center text-[#8DA2FF] shrink-0">
+                  <div className="w-9 h-9 rounded-full bg-[#121A2E] border border-[#5C7CFA]/30 flex items-center justify-center text-[#8DA2FF] shrink-0">
                     <Globe className="w-4.5 h-4.5" />
                   </div>
                   <div className="min-w-0">
@@ -655,7 +651,7 @@ export function MatchDetailPanel({
                   type="button"
                   onClick={() => fetchConsensus(true)}
                   disabled={consensusLoading}
-                  className="h-9 px-3 rounded-full bg-[#1F232A] hover:bg-[#2A2F38] text-[12px] font-bold text-[#8DA2FF] inline-flex items-center gap-1.5 disabled:opacity-50 shrink-0 cursor-pointer"
+                  className="h-9 px-3 rounded-full bg-[#121A2E] border border-[#5C7CFA]/30 hover:bg-[#5C7CFA]/20 text-[12px] font-bold text-[#8DA2FF] inline-flex items-center gap-1.5 disabled:opacity-50 shrink-0 cursor-pointer"
                 >
                   <RefreshCw className={`w-3.5 h-3.5 ${consensusLoading ? 'animate-spin' : ''}`} />
                   <span>{consensus ? 'Sync' : 'Run'}</span>
@@ -674,7 +670,7 @@ export function MatchDetailPanel({
               ) : (
                 <>
                   <div className="grid grid-cols-3 gap-2.5 text-center font-mono-num">
-                    <div className="rounded-2xl bg-[#0B0C0E] border border-white/[0.07] py-3 px-2">
+                    <div className="rounded-2xl bg-[#06080C] border border-[#5C7CFA]/20 py-3 px-2">
                       <div className="text-[12px] font-sans font-bold text-[#8DA2FF]">1st Half</div>
                       <div className="text-[24px] font-extrabold text-white mt-1">{headlineHtScore}</div>
                       <div className="text-[11px] text-[#8E94A0] mt-0.5">
@@ -682,8 +678,8 @@ export function MatchDetailPanel({
                       </div>
                     </div>
 
-                    <div className="rounded-2xl bg-[#0B0C0E] border border-white/[0.07] py-3 px-2">
-                      <div className="text-[12px] font-sans font-bold text-[#32D583]">2nd Half</div>
+                    <div className="rounded-2xl bg-[#06080C] border border-[#5C7CFA]/20 py-3 px-2">
+                      <div className="text-[12px] font-sans font-bold text-[#C5D2FF]">2nd Half</div>
                       <div className="text-[24px] font-extrabold text-white mt-1">{headlineShScore}</div>
                       <div className="text-[11px] text-[#8E94A0] mt-0.5">
                         {consensus?.shConsensus ? `${consensus.shConsensus.votes}/${consensus.totalSites} votes` : `${prediction.secondHalfPick.probability}%`}
@@ -704,8 +700,8 @@ export function MatchDetailPanel({
                       {consensus.ftBreakdown.slice(0, 3).map((b) => (
                         <div key={b.score} className="flex items-center gap-3 text-[13px] font-mono-num">
                           <span className="w-10 font-bold text-white">{b.score}</span>
-                          <div className="flex-1 h-2.5 rounded-full bg-white/[0.08] overflow-hidden">
-                            <div className="h-full bg-[#32D583] rounded-full" style={{ width: `${Math.min(100, b.percent)}%` }} />
+                          <div className="flex-1 h-2.5 rounded-full bg-[#121A2E] overflow-hidden">
+                            <div className="h-full bg-[#5C7CFA] rounded-full" style={{ width: `${Math.min(100, b.percent)}%` }} />
                           </div>
                           <span className="w-24 text-right text-[#C4CBD6]">
                             {b.votes}/{consensus.totalSites} ({b.percent}%)
@@ -719,7 +715,7 @@ export function MatchDetailPanel({
             </div>
 
             {/* Most Likely Exact Scores Matrix */}
-            <div className="rounded-3xl bg-[#15171A] border border-white/[0.07] p-4 sm:p-5 space-y-4">
+            <div className="rounded-3xl bg-[#0B0E14] border border-[#5C7CFA]/20 p-4 sm:p-5 space-y-4">
               <div>
                 <div className="text-[14.5px] font-bold text-white mb-2.5">Top 6 Full-Time Scores</div>
                 <div className="grid grid-cols-3 gap-2 text-center text-[13.5px] font-mono-num">
@@ -729,7 +725,7 @@ export function MatchDetailPanel({
                       className={`rounded-2xl py-2.5 px-2 border ${
                         idx === 0
                           ? 'bg-[#5C7CFA] border-[#8DA2FF] text-white'
-                          : 'bg-[#0B0C0E] border-white/[0.07] text-white'
+                          : 'bg-[#06080C] border-[#5C7CFA]/20 text-white'
                       }`}
                     >
                       <div className="font-extrabold text-[15px]">{opt.label}</div>
@@ -741,15 +737,15 @@ export function MatchDetailPanel({
                 </div>
               </div>
 
-              <div className="pt-3.5 border-t border-white/[0.07] grid grid-cols-2 gap-4">
+              <div className="pt-3.5 border-t border-[#5C7CFA]/15 grid grid-cols-2 gap-4">
                 <div>
                   <div className="text-[13px] font-bold text-white mb-2">1st Half Top 4</div>
                   <div className="space-y-1.5">
                     {prediction.firstHalfOptions.slice(0, 4).map((opt, idx) => (
                       <div key={`1h-${opt.label}-${idx}`} className="flex items-center gap-2 text-[12px] font-mono-num">
                         <span className="w-8 font-bold text-white">{opt.label}</span>
-                        <div className="flex-1 h-2 rounded-full bg-white/[0.08] overflow-hidden">
-                          <div className="h-full bg-[#758EFF] rounded-full" style={{ width: `${Math.min(100, opt.probability * 2.1)}%` }} />
+                        <div className="flex-1 h-2 rounded-full bg-[#121A2E] overflow-hidden">
+                          <div className="h-full bg-[#5C7CFA] rounded-full" style={{ width: `${Math.min(100, opt.probability * 2.1)}%` }} />
                         </div>
                         <span className="w-8 text-right text-[#B8BDC7]">{Math.round(opt.probability)}%</span>
                       </div>
@@ -762,8 +758,8 @@ export function MatchDetailPanel({
                     {prediction.secondHalfOptions.slice(0, 4).map((opt, idx) => (
                       <div key={`2h-${opt.label}-${idx}`} className="flex items-center gap-2 text-[12px] font-mono-num">
                         <span className="w-8 font-bold text-white">{opt.label}</span>
-                        <div className="flex-1 h-2 rounded-full bg-white/[0.08] overflow-hidden">
-                          <div className="h-full bg-[#32D583] rounded-full" style={{ width: `${Math.min(100, opt.probability * 2.1)}%` }} />
+                        <div className="flex-1 h-2 rounded-full bg-[#121A2E] overflow-hidden">
+                          <div className="h-full bg-[#93B4FF] rounded-full" style={{ width: `${Math.min(100, opt.probability * 2.1)}%` }} />
                         </div>
                         <span className="w-8 text-right text-[#B8BDC7]">{Math.round(opt.probability)}%</span>
                       </div>
@@ -778,7 +774,7 @@ export function MatchDetailPanel({
         {/* SUB-TAB 2: MARKETS (Safe Pick, GG/NG, Double Chance, Draw No Bet, O/U Goals) */}
         {predTab === 'markets' && (
           <div className="space-y-3.5">
-            <div className="rounded-3xl bg-[#15171A] border border-white/[0.07] px-5 py-4 flex items-center justify-between gap-3">
+            <div className="rounded-3xl bg-[#0B0E14] border border-[#5C7CFA]/20 px-5 py-4 flex items-center justify-between gap-3">
               <div className="min-w-0">
                 <div className="text-[12px] font-medium text-[#8E94A0]">
                   Best Safe Pick · {prediction.safePick.market}
@@ -787,16 +783,16 @@ export function MatchDetailPanel({
                   {prediction.safePick.pick}
                 </div>
               </div>
-              <span className="font-mono-num text-[15px] font-extrabold text-[#32D583] shrink-0">
+              <span className="font-mono-num text-[15px] font-extrabold text-[#8DA2FF] shrink-0">
                 {prediction.safePick.probability}%
               </span>
             </div>
 
-            <div className="rounded-3xl bg-[#15171A] border border-white/[0.07] p-5 space-y-4">
+            <div className="rounded-3xl bg-[#0B0E14] border border-[#5C7CFA]/20 p-5 space-y-4">
               <div>
                 <div className="flex items-center justify-between text-[14px] mb-1.5">
                   <span className="font-bold text-white">GG / NG (Both Teams Score)</span>
-                  <span className={`font-bold ${consistentGgNg.startsWith('GG') ? 'text-[#32D583]' : 'text-[#8DA2FF]'}`}>
+                  <span className="font-bold text-[#8DA2FF]">
                     {consistentGgNg}
                   </span>
                 </div>
@@ -804,8 +800,8 @@ export function MatchDetailPanel({
                   Bivariate Poisson probability
                 </div>
                 <div className="flex h-2.5 rounded-full overflow-hidden gap-1">
-                  <div className="bg-[#12B76A] rounded-l-full" style={{ width: `${prediction.probBttsYes}%` }} />
-                  <div className="bg-[#2C2F36] rounded-r-full" style={{ width: `${prediction.probBttsNo}%` }} />
+                  <div className="bg-[#5C7CFA] rounded-l-full" style={{ width: `${prediction.probBttsYes}%` }} />
+                  <div className="bg-[#1E2638] rounded-r-full" style={{ width: `${prediction.probBttsNo}%` }} />
                 </div>
                 <div className="flex justify-between text-[13px] font-mono-num text-[#B8BDC7] mt-1.5">
                   <span>GG (Yes): <strong className="text-white">{prediction.probBttsYes}%</strong></span>
@@ -813,10 +809,10 @@ export function MatchDetailPanel({
                 </div>
               </div>
 
-              <div className="pt-4 border-t border-white/[0.07]">
+              <div className="pt-4 border-t border-[#5C7CFA]/15">
                 <div className="flex items-center justify-between text-[14px] mb-3">
                   <span className="font-bold text-white">Double Chance</span>
-                  <span className="text-[#32D583] font-bold text-[13px]">
+                  <span className="text-[#8DA2FF] font-bold text-[13px]">
                     Best: {prediction.doubleChanceBest.code} ({prediction.doubleChanceBest.probability}%)
                   </span>
                 </div>
@@ -832,8 +828,8 @@ export function MatchDetailPanel({
                         key={dc.code}
                         className={`rounded-2xl py-3 px-2 border ${
                           best
-                            ? 'bg-[#5C7CFA]/20 border-[#8DA2FF] text-white'
-                            : 'bg-[#0B0C0E] border-white/[0.07] text-[#B8BDC7]'
+                            ? 'bg-[#121A2E] border-[#5C7CFA] text-white'
+                            : 'bg-[#06080C] border-[#5C7CFA]/15 text-[#B8BDC7]'
                         }`}
                       >
                         <div className="font-extrabold text-[15px] leading-none">{dc.code}</div>
@@ -847,7 +843,7 @@ export function MatchDetailPanel({
                 </div>
               </div>
 
-              <div className="pt-4 border-t border-white/[0.07] flex items-center justify-between text-[13.5px]">
+              <div className="pt-4 border-t border-[#5C7CFA]/15 flex items-center justify-between text-[13.5px]">
                 <span className="font-bold text-white">Draw No Bet</span>
                 <span className="font-mono-num text-[#C4CBD6]">
                   {hAbbr} <strong className="text-white">{prediction.probHomeDnb}%</strong> · {aAbbr} <strong className="text-white">{prediction.probAwayDnb}%</strong>
@@ -855,7 +851,7 @@ export function MatchDetailPanel({
               </div>
             </div>
 
-            <div className="rounded-3xl bg-[#15171A] border border-white/[0.07] p-5">
+            <div className="rounded-3xl bg-[#0B0E14] border border-[#5C7CFA]/20 p-5">
               <div className="text-[14.5px] font-bold text-white mb-3">Goals Over / Under</div>
               <div className="grid grid-cols-3 gap-2.5 text-center text-[13px] font-mono-num">
                 {[
@@ -866,7 +862,7 @@ export function MatchDetailPanel({
                   { label: 'FT U2.5', val: Math.max(0, 100 - prediction.probOver25) },
                   { label: 'FT O3.5', val: prediction.probOver35 },
                 ].map((g) => (
-                  <div key={g.label} className="rounded-2xl bg-[#0B0C0E] border border-white/[0.07] py-3">
+                  <div key={g.label} className="rounded-2xl bg-[#06080C] border border-[#5C7CFA]/15 py-3">
                     <div className="text-[11px] text-[#8E94A0]">{g.label}</div>
                     <div className="font-extrabold text-[15px] text-white mt-0.5">{g.val}%</div>
                   </div>
@@ -878,21 +874,23 @@ export function MatchDetailPanel({
 
         {/* SUB-TAB 3: 36+ WEB SOURCES */}
         {predTab === 'webs' && (
-          <div className="rounded-3xl bg-[#15171A] border border-white/[0.07] p-4 sm:p-5 space-y-3.5">
+          <div className="rounded-3xl bg-[#0B0E14] border border-[#5C7CFA]/20 p-4 sm:p-5 space-y-3.5">
             <div className="flex items-center justify-between gap-2">
               <div className="min-w-0">
                 <div className="text-[15px] font-bold text-white truncate">
                   {totalSitesCount} Prediction Sites & Models
                 </div>
                 <div className="text-[12px] text-[#8E94A0] truncate">
-                  {consensus?.googleGrounded ? 'Google Search grounded' : 'Multi-portal statistical ensemble'} · Top FT {headlineFtScore}
+                  {consensus?.isFinished && consensus.finalScore
+                    ? `FT ${consensus.finalScore} · ${consensus.correctVotesCount ?? 0}/${totalSitesCount} hit exact · Top ${headlineFtScore}`
+                    : `${consensus?.googleGrounded ? 'Google Search grounded' : 'Multi-portal statistical ensemble'} · Top FT ${headlineFtScore}`}
                 </div>
               </div>
               <button
                 type="button"
                 onClick={() => fetchConsensus(true)}
                 disabled={consensusLoading}
-                className="h-9 px-3 rounded-full bg-[#1F232A] hover:bg-[#2A2F38] text-[12px] font-bold text-[#8DA2FF] inline-flex items-center gap-1.5 disabled:opacity-50 shrink-0 cursor-pointer"
+                className="h-9 px-3 rounded-full bg-[#121A2E] border border-[#5C7CFA]/30 hover:bg-[#5C7CFA]/20 text-[12px] font-bold text-[#8DA2FF] inline-flex items-center gap-1.5 disabled:opacity-50 shrink-0 cursor-pointer"
               >
                 <RefreshCw className={`w-3.5 h-3.5 ${consensusLoading ? 'animate-spin' : ''}`} />
                 <span>Sync</span>
@@ -907,8 +905,8 @@ export function MatchDetailPanel({
                   onClick={() => setWebFilter(cat)}
                   className={`px-3 py-1.5 rounded-xl text-[11.5px] font-bold whitespace-nowrap cursor-pointer transition-colors ${
                     webFilter === cat
-                      ? 'bg-white text-black'
-                      : 'bg-[#0B0C0E] text-[#98A0AD] hover:text-white border border-white/[0.07]'
+                      ? 'bg-[#5C7CFA] text-white'
+                      : 'bg-[#06080C] text-[#98A0AD] hover:text-white border border-[#5C7CFA]/20'
                   }`}
                 >
                   {cat === 'all' ? `All (${consensus?.votes?.length || 36})` : cat}
@@ -923,14 +921,14 @@ export function MatchDetailPanel({
                 ))}
               </div>
             ) : (
-              <div className="rounded-2xl bg-[#0B0C0E] border border-white/[0.06] divide-y divide-white/[0.06] text-[12.5px] max-h-[380px] overflow-y-auto">
+              <div className="rounded-2xl bg-[#06080C] border border-[#5C7CFA]/20 divide-y divide-[#5C7CFA]/15 text-[12.5px] max-h-[380px] overflow-y-auto">
                 {filteredVotes.map((v, idx) => (
                   <a
                     key={`${v.site}-${idx}`}
                     href={v.url}
                     target="_blank"
                     rel="noopener noreferrer"
-                    className="px-3.5 py-2.5 flex items-center justify-between gap-2 hover:bg-white/[0.03] transition-colors"
+                    className="px-3.5 py-2.5 flex items-center justify-between gap-2 hover:bg-[#121A2E]/60 transition-colors"
                   >
                     <div className="min-w-0 flex items-center gap-2">
                       <span className="text-[#8DA2FF] font-mono-num font-bold w-6 shrink-0">{idx + 1}.</span>
@@ -943,7 +941,7 @@ export function MatchDetailPanel({
                       <span className="text-[#8E94A0] text-[11px] hidden sm:inline">
                         1H {v.firstHalfScore} · 2H {v.secondHalfScore}
                       </span>
-                      <span className={`font-extrabold ${v.fullTimeScore === headlineFtScore ? 'text-[#32D583]' : 'text-white'}`}>
+                      <span className={`font-extrabold ${v.fullTimeScore === headlineFtScore ? 'text-[#8DA2FF]' : 'text-white'}`}>
                         FT {v.fullTimeScore}
                       </span>
                       <span className="text-[11px] text-[#8E94A0]">{v.bttsPick}</span>
@@ -954,7 +952,7 @@ export function MatchDetailPanel({
             )}
 
             {consensus?.sources && consensus.sources.length > 0 && (
-              <div className="pt-2 border-t border-white/[0.07] space-y-1.5">
+              <div className="pt-2 border-t border-[#5C7CFA]/15 space-y-1.5">
                 <div className="text-[12px] font-bold text-[#8E94A0]">Google Live Web Citations</div>
                 <div className="space-y-1">
                   {consensus.sources.slice(0, 4).map((src, i) => (
@@ -978,7 +976,7 @@ export function MatchDetailPanel({
         {/* SUB-TAB 4: COMPARE LINKS & SAVE SLIP */}
         {predTab === 'compare' && (
           <div className="space-y-3.5">
-            <div className="rounded-3xl bg-[#15171A] border border-white/[0.07] p-5">
+            <div className="rounded-3xl bg-[#0B0E14] border border-[#5C7CFA]/20 p-5">
               <div className="text-[14.5px] font-bold text-white mb-3">Compare on Top Tip Sites</div>
               <div className="grid grid-cols-2 gap-2.5 text-[13px]">
                 {[
@@ -994,7 +992,7 @@ export function MatchDetailPanel({
                     href={ext.href}
                     target="_blank"
                     rel="noopener noreferrer"
-                    className="h-11 flex items-center justify-between gap-2 px-3.5 rounded-2xl bg-[#0B0C0E] border border-white/[0.07] text-[#F1F3F5] hover:border-[#758EFF] hover:text-[#8DA2FF] truncate transition-colors font-semibold"
+                    className="h-11 flex items-center justify-between gap-2 px-3.5 rounded-2xl bg-[#06080C] border border-[#5C7CFA]/20 text-[#F1F3F5] hover:border-[#5C7CFA] hover:text-[#8DA2FF] truncate transition-colors font-semibold"
                   >
                     <span className="truncate">{ext.label}</span>
                     <ExternalLink className="w-3.5 h-3.5 shrink-0 opacity-70" />
@@ -1003,24 +1001,24 @@ export function MatchDetailPanel({
               </div>
             </div>
 
-            <div className="rounded-3xl bg-[#15171A] border border-white/[0.07] p-5 space-y-3">
+            <div className="rounded-3xl bg-[#0B0E14] border border-[#5C7CFA]/20 p-5 space-y-3">
               <input
                 type="text"
                 maxLength={140}
                 value={stakeNote}
                 onChange={(e) => setStakeNote(e.target.value)}
                 placeholder="Optional SportyBet note…"
-                className="w-full h-12 px-4 text-[14px] rounded-2xl bg-[#0B0C0E] border border-white/[0.08] text-white placeholder:text-[#6B7280] focus:outline-none focus:border-[#758EFF]"
+                className="w-full h-12 px-4 text-[14px] rounded-2xl bg-[#06080C] border border-[#5C7CFA]/25 text-white placeholder:text-[#6B7280] focus:outline-none focus:border-[#5C7CFA]"
               />
               <button
                 type="button"
                 onClick={handleSave}
                 disabled={saving}
-                className="w-full h-12 rounded-full bg-white text-black font-bold text-[14.5px] inline-flex items-center justify-center gap-2 hover:bg-[#EAECEF] active:scale-[0.98] disabled:opacity-60 transition-all cursor-pointer"
+                className="w-full h-12 rounded-full bg-[#5C7CFA] hover:bg-[#4C6EF5] text-white font-bold text-[14.5px] inline-flex items-center justify-center gap-2 active:scale-[0.98] disabled:opacity-60 transition-all cursor-pointer"
               >
                 {savedOk ? (
                   <>
-                    <Check className="w-4.5 h-4.5 text-[#12B76A]" />
+                    <Check className="w-4.5 h-4.5 text-white" />
                     <span>Saved to My Slips</span>
                   </>
                 ) : user ? (
@@ -1043,16 +1041,16 @@ export function MatchDetailPanel({
   };
 
   return (
-    <div className="bg-[#EFF6FF] dark:bg-[#000000] text-slate-900 dark:text-white lg:border lg:border-blue-200 dark:lg:border-white/[0.08] lg:rounded-3xl overflow-hidden flex flex-col min-h-[100dvh] lg:min-h-0">
+    <div className="bg-[#000000] text-white lg:border lg:border-[#5C7CFA]/20 lg:rounded-3xl overflow-hidden flex flex-col min-h-[100dvh] lg:min-h-0">
       {/* Top Action Bar */}
-      <div className="sticky top-0 z-20 flex items-center justify-between px-4 py-3 bg-white/95 dark:bg-[#0A0B0D]/95 backdrop-blur-xl border-b border-blue-200 dark:border-white/[0.06]">
+      <div className="sticky top-0 z-20 flex items-center justify-between px-4 py-3 bg-[#05070B]/95 backdrop-blur-xl border-b border-[#5C7CFA]/20">
         <div className="flex items-center gap-2">
           {onClose ? (
             <button
               type="button"
               onClick={onClose}
               aria-label="Back to matches"
-              className="h-10 px-3.5 rounded-full bg-[#15171A] border border-white/[0.1] inline-flex items-center gap-2 text-[14px] font-bold text-white hover:bg-white/10 cursor-pointer"
+              className="h-10 px-3.5 rounded-full bg-[#0B0E14] border border-[#5C7CFA]/25 inline-flex items-center gap-2 text-[14px] font-bold text-white hover:bg-[#121A2E] cursor-pointer"
             >
               <ArrowLeft className="w-4.5 h-4.5" />
               <span>Back</span>
@@ -1069,9 +1067,9 @@ export function MatchDetailPanel({
             type="button"
             onClick={handleShare}
             aria-label="Share match"
-            className="w-10 h-10 rounded-full bg-[#15171A] border border-white/[0.08] inline-flex items-center justify-center text-white hover:bg-white/10 cursor-pointer"
+            className="w-10 h-10 rounded-full bg-[#0B0E14] border border-[#5C7CFA]/25 inline-flex items-center justify-center text-white hover:bg-[#121A2E] cursor-pointer"
           >
-            {copiedShare ? <Check className="w-4.5 h-4.5 text-[#32D583]" /> : <Share2 className="w-[18px] h-[18px]" />}
+            {copiedShare ? <Check className="w-4.5 h-4.5 text-[#8DA2FF]" /> : <Share2 className="w-[18px] h-[18px]" />}
           </button>
 
           <button
@@ -1079,7 +1077,7 @@ export function MatchDetailPanel({
             onClick={onToggleAlert}
             aria-label={isSubscribed ? 'Mute match alerts' : 'Turn on match alerts'}
             className={`w-10 h-10 rounded-full inline-flex items-center justify-center border transition-colors cursor-pointer ${
-              isSubscribed ? 'bg-[#5C7CFA] border-[#8DA2FF] text-white' : 'bg-[#15171A] border-white/[0.08] text-white hover:bg-white/10'
+              isSubscribed ? 'bg-[#5C7CFA] border-[#8DA2FF] text-white' : 'bg-[#0B0E14] border-[#5C7CFA]/25 text-white hover:bg-[#121A2E]'
             }`}
           >
             {isSubscribed ? <BellRing className="w-[18px] h-[18px]" /> : <Bell className="w-[18px] h-[18px]" />}
@@ -1089,7 +1087,7 @@ export function MatchDetailPanel({
             type="button"
             onClick={onToggleFavorite}
             aria-label={isFavorite ? 'Unpin match' : 'Pin match'}
-            className="w-10 h-10 rounded-full bg-[#15171A] border border-white/[0.08] inline-flex items-center justify-center text-white hover:bg-white/10 cursor-pointer"
+            className="w-10 h-10 rounded-full bg-[#0B0E14] border border-[#5C7CFA]/25 inline-flex items-center justify-center text-white hover:bg-[#121A2E] cursor-pointer"
           >
             <Star className={`w-[18px] h-[18px] ${isFavorite ? 'fill-[#FDB022] text-[#FDB022]' : ''}`} />
           </button>
@@ -1097,7 +1095,7 @@ export function MatchDetailPanel({
       </div>
 
       {/* Hero Crest vs Crest Header */}
-      <div className="bg-gradient-to-b from-[#0A0B0D] to-[#121419] px-5 pt-5 pb-6">
+      <div className="bg-gradient-to-b from-[#07090E] to-[#0B0E14] px-5 pt-5 pb-6">
         <div className="grid grid-cols-3 items-center gap-3">
           <div className="flex flex-col items-center text-center min-w-0">
             <button
@@ -1200,7 +1198,7 @@ export function MatchDetailPanel({
       </div>
 
       {/* Scrollable clean 7 Tabs — When match ends, only Corners & Full AI remain open */}
-      <div className="flex items-center overflow-x-auto no-scrollbar border-b border-blue-200 dark:border-white/[0.08] bg-white dark:bg-[#121419] px-1">
+      <div className="flex items-center overflow-x-auto no-scrollbar border-b border-[#5C7CFA]/20 bg-[#07090E] px-1">
         {([
           { id: 'details', label: 'Info' },
           { id: 'predictions', label: 'Predict' },
@@ -1219,34 +1217,34 @@ export function MatchDetailPanel({
               onClick={() => setTab(t.id)}
               className={`min-h-[44px] flex-1 min-w-[60px] px-2 py-3 text-[12px] sm:text-[13px] font-bold relative whitespace-nowrap shrink-0 transition-colors cursor-pointer inline-flex items-center justify-center gap-1 ${
                 active
-                  ? 'text-blue-700 dark:text-white'
+                  ? 'text-white'
                   : isClosedPost
-                    ? 'text-slate-400 dark:text-[#4D5462]'
+                    ? 'text-[#4D5462]'
                     : t.id === 'ai'
-                      ? 'text-emerald-600 dark:text-[#32D583] hover:text-blue-700 dark:hover:text-white'
-                      : 'text-slate-500 dark:text-[#8E94A0] hover:text-slate-900 dark:hover:text-white'
+                      ? 'text-[#8DA2FF] hover:text-white'
+                      : 'text-[#8E94A0] hover:text-white'
               }`}
             >
               {isClosedPost && <Lock className="w-3 h-3 shrink-0" />}
               <span>{t.label}</span>
-              {active && <span className={`absolute bottom-0 left-1.5 right-1.5 h-[3px] rounded-full ${t.id === 'ai' ? 'bg-emerald-500 dark:bg-[#32D583]' : 'bg-blue-600 dark:bg-[#758EFF]'}`} />}
+              {active && <span className="absolute bottom-0 left-1.5 right-1.5 h-[3px] rounded-full bg-[#5C7CFA]" />}
             </button>
           );
         })}
       </div>
 
       {/* Tab Content (concise, zero horizontal overflow on phones) */}
-      <div className="p-4 sm:p-5 pb-12 space-y-4 bg-[#EFF6FF] dark:bg-[#000000] flex-1 min-w-0 overflow-x-hidden">
+      <div className="p-4 sm:p-5 pb-12 space-y-4 bg-[#000000] flex-1 min-w-0 overflow-x-hidden">
         {isPost && tab !== 'corners' && tab !== 'ai' && (
-          <div className="rounded-3xl bg-white dark:bg-[#15171A] border border-blue-200 dark:border-white/[0.08] p-7 text-center space-y-4 shadow-sm dark:shadow-none">
-            <div className="w-12 h-12 rounded-full bg-blue-50 dark:bg-white/[0.06] border border-blue-200 dark:border-white/[0.1] mx-auto flex items-center justify-center text-blue-600 dark:text-[#8E94A0]">
+          <div className="rounded-3xl bg-[#0B0E14] border border-[#5C7CFA]/20 p-7 text-center space-y-4">
+            <div className="w-12 h-12 rounded-full bg-[#121A2E] border border-[#5C7CFA]/30 mx-auto flex items-center justify-center text-[#8DA2FF]">
               <Lock className="w-6 h-6" />
             </div>
             <div className="space-y-1">
-              <h3 className="text-[17px] font-display font-bold text-slate-900 dark:text-white">
+              <h3 className="text-[17px] font-display font-bold text-white">
                 Match Ended ({match.home.score} - {match.away.score})
               </h3>
-              <p className="text-[13px] text-slate-600 dark:text-[#8E94A0] max-w-sm mx-auto leading-relaxed">
+              <p className="text-[13px] text-[#8E94A0] max-w-sm mx-auto leading-relaxed">
                 This section is closed after Full-Time. Only <strong>Corners</strong> and <strong>Full AI</strong> remain open with Win / Lose results.
               </p>
             </div>
@@ -1254,7 +1252,7 @@ export function MatchDetailPanel({
               <button
                 type="button"
                 onClick={() => setTab('corners')}
-                className="inline-flex items-center gap-2 px-5 py-2.5 rounded-xl bg-blue-600 dark:bg-[#5C7CFA] text-white text-[13.5px] font-bold hover:opacity-95 transition-opacity cursor-pointer"
+                className="inline-flex items-center gap-2 px-5 py-2.5 rounded-xl bg-[#5C7CFA] hover:bg-[#4C6EF5] text-white text-[13.5px] font-bold transition-colors cursor-pointer"
               >
                 <Flag className="w-4 h-4" />
                 <span>Corners (Win / Lose)</span>
@@ -1262,7 +1260,7 @@ export function MatchDetailPanel({
               <button
                 type="button"
                 onClick={() => setTab('ai')}
-                className="inline-flex items-center gap-2 px-5 py-2.5 rounded-xl bg-emerald-600 dark:bg-[#32D583] text-white dark:text-[#052E16] text-[13.5px] font-bold hover:opacity-95 transition-opacity cursor-pointer"
+                className="inline-flex items-center gap-2 px-5 py-2.5 rounded-xl bg-[#121A2E] border border-[#5C7CFA]/45 text-[#8DA2FF] text-[13.5px] font-bold hover:bg-[#5C7CFA]/20 transition-colors cursor-pointer"
               >
                 <TrendingUp className="w-4 h-4" />
                 <span>Full AI (Old Picks &amp; Win / Lose)</span>
@@ -1272,7 +1270,7 @@ export function MatchDetailPanel({
         )}
         {!isPost && tab === 'details' && (
           <>
-            <div className="rounded-2xl bg-[#15171A] border border-white/[0.06] px-4 py-3.5 flex items-center justify-between gap-2 text-[13.5px]">
+            <div className="rounded-2xl bg-[#0B0E14] border border-[#5C7CFA]/20 px-4 py-3.5 flex items-center justify-between gap-2 text-[13.5px]">
               <span className="truncate text-[#F1F3F5] font-medium">
                 {match.country} · {displayLeague}
                 {match.roundName ? ` · ${match.roundName}` : ''}
@@ -1285,7 +1283,7 @@ export function MatchDetailPanel({
               <button
                 type="button"
                 onClick={() => setTab(isPost ? 'corners' : 'predictions')}
-                className="rounded-2xl bg-[#15171A] border border-white/[0.07] hover:border-[#758EFF] p-3.5 text-left transition-colors cursor-pointer"
+                className="rounded-2xl bg-[#0B0E14] border border-[#5C7CFA]/20 hover:border-[#5C7CFA] p-3.5 text-left transition-colors cursor-pointer"
               >
                 <div className="text-[11.5px] text-[#8E94A0] font-semibold">
                   {isPost ? 'Full-Time Score' : 'Correct Score Prediction'}
@@ -1301,22 +1299,22 @@ export function MatchDetailPanel({
               <button
                 type="button"
                 onClick={() => setTab('corners')}
-                className="rounded-2xl bg-[#15171A] border border-white/[0.07] hover:border-[#32D583] p-3.5 text-left transition-colors cursor-pointer"
+                className="rounded-2xl bg-[#0B0E14] border border-[#5C7CFA]/20 hover:border-[#5C7CFA] p-3.5 text-left transition-colors cursor-pointer"
               >
                 <div className="text-[11.5px] text-[#8E94A0] font-semibold">
                   Corners & Goal Kicks
                 </div>
-                <div className="text-[20px] font-extrabold font-mono-num text-[#32D583] mt-0.5">
+                <div className="text-[20px] font-extrabold font-mono-num text-[#8DA2FF] mt-0.5">
                   {summary?.tracker?.cornersTotal ?? 0} CK · {summary?.tracker?.goalKicksTotal ?? '—'} GK
                 </div>
-                <div className="text-[11.5px] text-[#32D583] font-bold mt-1">
+                <div className="text-[11.5px] text-[#8DA2FF] font-bold mt-1">
                   Open Tracker →
                 </div>
               </button>
             </div>
 
             {/* Real Odds Card */}
-            <div className="rounded-3xl bg-[#15171A] border border-white/[0.06] p-5 space-y-3.5">
+            <div className="rounded-3xl bg-[#0B0E14] border border-[#5C7CFA]/20 p-5 space-y-3.5">
               <div className="flex items-center justify-between">
                 <span className="text-[16px] font-bold text-white">Full-time Odds</span>
                 <span className="text-[12px] font-semibold text-[#8E94A0]">
@@ -1332,7 +1330,7 @@ export function MatchDetailPanel({
                 ].map((o) => (
                   <div
                     key={o.label}
-                    className="h-12 rounded-2xl bg-[#0B0C0E] border border-white/[0.08] px-3.5 flex items-center justify-between text-[15px]"
+                    className="h-12 rounded-2xl bg-[#06080C] border border-[#5C7CFA]/20 px-3.5 flex items-center justify-between text-[15px]"
                   >
                     <span className="text-[#8E94A0] font-bold">{o.label}</span>
                     <span className="font-extrabold text-white">{o.val}</span>
@@ -1342,14 +1340,14 @@ export function MatchDetailPanel({
 
               {match.venue && (
                 <div className="flex items-center gap-2 text-[12.5px] text-[#8E94A0] pt-1">
-                  <MapPin className="w-3.5 h-3.5 shrink-0" />
+                  <MapPin className="w-3.5 h-3.5 shrink-0 text-[#8DA2FF]" />
                   <span className="truncate">{match.venue}</span>
                 </div>
               )}
             </div>
 
             {/* Real Win Probability Widget */}
-            <div className="rounded-3xl bg-[#15171A] border border-white/[0.06] p-5 space-y-3.5">
+            <div className="rounded-3xl bg-[#0B0E14] border border-[#5C7CFA]/20 p-5 space-y-3.5">
               <div>
                 <h3 className="text-[17px] font-bold text-white leading-tight">Who will win?</h3>
                 <p className="text-[12.5px] text-[#8E94A0] mt-1">
@@ -1364,8 +1362,8 @@ export function MatchDetailPanel({
                   onClick={() => handleVote('1')}
                   className={`h-13 rounded-full px-3 flex items-center justify-center gap-2 font-mono-num text-[15px] font-extrabold border transition-all cursor-pointer ${
                     probStats.activePick === '1'
-                      ? 'bg-[#465EC9]/70 border-[#8DA2FF] text-white'
-                      : 'bg-[#0B0C0E] border-white/[0.12] text-white hover:border-white/30'
+                      ? 'bg-[#5C7CFA]/35 border-[#8DA2FF] text-white'
+                      : 'bg-[#06080C] border-[#5C7CFA]/20 text-white hover:border-[#5C7CFA]/50'
                   }`}
                 >
                   <TeamCrest src={match.home.logo} name={match.home.name} abbreviation={match.home.abbreviation} color={match.home.color} size="xs" />
@@ -1377,11 +1375,11 @@ export function MatchDetailPanel({
                   onClick={() => handleVote('X')}
                   className={`h-13 rounded-full px-3 flex items-center justify-center gap-2 font-mono-num text-[15px] font-extrabold border transition-all cursor-pointer ${
                     probStats.activePick === 'X'
-                      ? 'bg-[#465EC9]/70 border-[#8DA2FF] text-white'
-                      : 'bg-[#0B0C0E] border-white/[0.12] text-white hover:border-white/30'
+                      ? 'bg-[#5C7CFA]/35 border-[#8DA2FF] text-white'
+                      : 'bg-[#06080C] border-[#5C7CFA]/20 text-white hover:border-[#5C7CFA]/50'
                   }`}
                 >
-                  <span className="text-[#C4CBD6] font-sans font-bold">X</span>
+                  <span className="text-[#8DA2FF] font-sans font-bold">X</span>
                   <span>{probStats.pX}%</span>
                 </button>
 
@@ -1390,8 +1388,8 @@ export function MatchDetailPanel({
                   onClick={() => handleVote('2')}
                   className={`h-13 rounded-full px-3 flex items-center justify-center gap-2 font-mono-num text-[15px] font-extrabold border transition-all cursor-pointer ${
                     probStats.activePick === '2'
-                      ? 'bg-[#465EC9]/70 border-[#8DA2FF] text-white'
-                      : 'bg-[#0B0C0E] border-white/[0.12] text-white hover:border-white/30'
+                      ? 'bg-[#5C7CFA]/35 border-[#8DA2FF] text-white'
+                      : 'bg-[#06080C] border-[#5C7CFA]/20 text-white hover:border-[#5C7CFA]/50'
                   }`}
                 >
                   <TeamCrest src={match.away.logo} name={match.away.name} abbreviation={match.away.abbreviation} color={match.away.color} size="xs" />
@@ -1401,14 +1399,14 @@ export function MatchDetailPanel({
             </div>
 
             {/* Past Matches & Recent Form for Both Teams */}
-            <div className="rounded-3xl bg-[#15171A] border border-white/[0.06] p-5 space-y-4">
+            <div className="rounded-3xl bg-[#0B0E14] border border-[#5C7CFA]/20 p-5 space-y-4">
               <div className="flex items-center justify-between">
                 <h3 className="text-[17px] font-bold text-white leading-tight">Past Matches &amp; H2H Form</h3>
                 <span className="text-[12px] font-semibold text-[#8E94A0]">Recent Results</span>
               </div>
               <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
                 {/* Home Team Recent Form */}
-                <div className="rounded-2xl bg-[#0B0C0E] border border-white/[0.07] p-4 space-y-3">
+                <div className="rounded-2xl bg-[#06080C] border border-[#5C7CFA]/20 p-4 space-y-3">
                   <div className="flex items-center gap-2.5">
                     <TeamCrest src={match.home.logo} name={match.home.name} abbreviation={match.home.abbreviation} color={match.home.color} size="sm" />
                     <span className="font-bold text-white text-[14px] truncate">{match.home.name} (Recent)</span>
@@ -1421,12 +1419,12 @@ export function MatchDetailPanel({
                         const as = ev.awayTeamScore ?? '0';
                         const res = ev.gameResult || (isHomeEv ? (hs > as ? 'W' : hs === as ? 'D' : 'L') : (as > hs ? 'W' : as === hs ? 'D' : 'L'));
                         return (
-                          <div key={idx} className="flex items-center justify-between text-[12.5px] font-mono-num py-2 border-b border-white/[0.04] last:border-b-0">
+                          <div key={idx} className="flex items-center justify-between text-[12.5px] font-mono-num py-2 border-b border-[#5C7CFA]/10 last:border-b-0">
                             <span className="truncate max-w-[65%] text-[#C4CBD6]">{ev.opponentName || 'Opponent'}</span>
                             <div className="flex items-center gap-2">
                               <span className="text-white font-bold">{hs} - {as}</span>
                               <span className={`w-5 h-5 rounded flex items-center justify-center text-[10px] font-black ${
-                                res === 'W' ? 'bg-[#32D583]/20 text-[#32D583]' : res === 'D' ? 'bg-white/[0.1] text-[#C4CBD6]' : 'bg-[#F04438]/20 text-[#F04438]'
+                                res === 'W' ? 'bg-[#32D583]/20 text-[#32D583]' : res === 'D' ? 'bg-[#121A2E] text-[#C4CBD6]' : 'bg-[#F04438]/20 text-[#F04438]'
                               }`}>
                                 {res}
                               </span>
@@ -1436,14 +1434,22 @@ export function MatchDetailPanel({
                       })
                     ) : (
                       <div className="text-[12.5px] text-[#8E94A0] py-3 text-center">
-                        Form: <span className="text-white font-bold">{match.home.form || 'WWDDW'}</span> · Record: <span className="text-white font-bold">{match.home.record || '12-4-3'}</span>
+                        {match.home.form || match.home.record ? (
+                          <>
+                            {match.home.form ? <>Form: <span className="text-white font-bold">{match.home.form}</span></> : null}
+                            {match.home.form && match.home.record ? ' · ' : ''}
+                            {match.home.record ? <>Record: <span className="text-white font-bold">{match.home.record}</span></> : null}
+                          </>
+                        ) : (
+                          'Recent results unavailable for this fixture'
+                        )}
                       </div>
                     )}
                   </div>
                 </div>
 
                 {/* Away Team Recent Form */}
-                <div className="rounded-2xl bg-[#0B0C0E] border border-white/[0.07] p-4 space-y-3">
+                <div className="rounded-2xl bg-[#06080C] border border-[#5C7CFA]/20 p-4 space-y-3">
                   <div className="flex items-center gap-2.5">
                     <TeamCrest src={match.away.logo} name={match.away.name} abbreviation={match.away.abbreviation} color={match.away.color} size="sm" />
                     <span className="font-bold text-white text-[14px] truncate">{match.away.name} (Recent)</span>
@@ -1456,12 +1462,12 @@ export function MatchDetailPanel({
                         const as = ev.awayTeamScore ?? '0';
                         const res = ev.gameResult || (isHomeEv ? (hs > as ? 'W' : hs === as ? 'D' : 'L') : (as > hs ? 'W' : as === hs ? 'D' : 'L'));
                         return (
-                          <div key={idx} className="flex items-center justify-between text-[12.5px] font-mono-num py-2 border-b border-white/[0.04] last:border-b-0">
+                          <div key={idx} className="flex items-center justify-between text-[12.5px] font-mono-num py-2 border-b border-[#5C7CFA]/10 last:border-b-0">
                             <span className="truncate max-w-[65%] text-[#C4CBD6]">{ev.opponentName || 'Opponent'}</span>
                             <div className="flex items-center gap-2">
                               <span className="text-white font-bold">{hs} - {as}</span>
                               <span className={`w-5 h-5 rounded flex items-center justify-center text-[10px] font-black ${
-                                res === 'W' ? 'bg-[#32D583]/20 text-[#32D583]' : res === 'D' ? 'bg-white/[0.1] text-[#C4CBD6]' : 'bg-[#F04438]/20 text-[#F04438]'
+                                res === 'W' ? 'bg-[#32D583]/20 text-[#32D583]' : res === 'D' ? 'bg-[#121A2E] text-[#C4CBD6]' : 'bg-[#F04438]/20 text-[#F04438]'
                               }`}>
                                 {res}
                               </span>
@@ -1471,7 +1477,15 @@ export function MatchDetailPanel({
                       })
                     ) : (
                       <div className="text-[12.5px] text-[#8E94A0] py-3 text-center">
-                        Form: <span className="text-white font-bold">{match.away.form || 'WDWWL'}</span> · Record: <span className="text-white font-bold">{match.away.record || '10-5-4'}</span>
+                        {match.away.form || match.away.record ? (
+                          <>
+                            {match.away.form ? <>Form: <span className="text-white font-bold">{match.away.form}</span></> : null}
+                            {match.away.form && match.away.record ? ' · ' : ''}
+                            {match.away.record ? <>Record: <span className="text-white font-bold">{match.away.record}</span></> : null}
+                          </>
+                        ) : (
+                          'Recent results unavailable for this fixture'
+                        )}
                       </div>
                     )}
                   </div>
@@ -1498,20 +1512,20 @@ export function MatchDetailPanel({
           <div className="space-y-4">
             {renderSetPieceTracker()}
             {summary?.tracker && (
-              <div className="rounded-3xl bg-[#15171A] border border-white/[0.06] p-5 grid grid-cols-3 gap-3 text-center font-mono-num">
-                <div className="rounded-2xl bg-[#0B0C0E] border border-white/[0.07] py-3 px-2">
+              <div className="rounded-3xl bg-[#0B0E14] border border-[#5C7CFA]/20 p-5 grid grid-cols-3 gap-3 text-center font-mono-num">
+                <div className="rounded-2xl bg-[#06080C] border border-[#5C7CFA]/20 py-3 px-2">
                   <div className="text-[11px] font-sans text-[#8E94A0]">Total Corners</div>
                   <div className="text-[20px] font-extrabold text-white mt-0.5">{summary.tracker.cornersTotal}</div>
                 </div>
-                <div className="rounded-2xl bg-[#0B0C0E] border border-white/[0.07] py-3 px-2">
+                <div className="rounded-2xl bg-[#06080C] border border-[#5C7CFA]/20 py-3 px-2">
                   <div className="text-[11px] font-sans text-[#8E94A0]">Total Goal Kicks</div>
                   <div className="text-[20px] font-extrabold text-white mt-0.5">
                     {summary.tracker.goalKicksTotal ?? '—'}
                   </div>
                 </div>
-                <div className="rounded-2xl bg-[#0B0C0E] border border-white/[0.07] py-3 px-2">
+                <div className="rounded-2xl bg-[#06080C] border border-[#5C7CFA]/20 py-3 px-2">
                   <div className="text-[11px] font-sans text-[#8E94A0]">Combined Total</div>
-                  <div className="text-[20px] font-extrabold text-[#32D583] mt-0.5">
+                  <div className="text-[20px] font-extrabold text-[#8DA2FF] mt-0.5">
                     {summary.tracker.cornersTotal + (summary.tracker.goalKicksTotal ?? 0)}
                   </div>
                 </div>
@@ -1521,7 +1535,7 @@ export function MatchDetailPanel({
         )}
 
         {!isPost && tab === 'stats' && (
-          <div className="rounded-3xl bg-[#15171A] border border-white/[0.06] p-5">
+          <div className="rounded-3xl bg-[#0B0E14] border border-[#5C7CFA]/20 p-5">
             {summaryLoading ? (
               <div className="space-y-3 animate-pulse">
                 {Array.from({ length: 6 }).map((_, i) => (
@@ -1545,11 +1559,11 @@ export function MatchDetailPanel({
                         <span className="font-mono-num font-bold text-white">{st.awayValue}</span>
                       </div>
                       <div className="flex h-2 gap-1 rounded-full overflow-hidden">
-                        <div className="bg-white/[0.08] flex-1 flex justify-end overflow-hidden rounded-l-full">
-                          <div className="bg-[#758EFF] h-full rounded-l-full" style={{ width: `${homePct}%` }} />
+                        <div className="bg-[#121A2E] flex-1 flex justify-end overflow-hidden rounded-l-full">
+                          <div className="bg-[#5C7CFA] h-full rounded-l-full" style={{ width: `${homePct}%` }} />
                         </div>
-                        <div className="bg-white/[0.08] flex-1 flex justify-start overflow-hidden rounded-r-full">
-                          <div className="bg-[#32D583] h-full rounded-r-full" style={{ width: `${100 - homePct}%` }} />
+                        <div className="bg-[#121A2E] flex-1 flex justify-start overflow-hidden rounded-r-full">
+                          <div className="bg-[#93B4FF] h-full rounded-r-full" style={{ width: `${100 - homePct}%` }} />
                         </div>
                       </div>
                     </div>
@@ -1561,7 +1575,7 @@ export function MatchDetailPanel({
         )}
 
         {!isPost && tab === 'events' && (
-          <div className="rounded-3xl bg-[#15171A] border border-white/[0.06] p-4">
+          <div className="rounded-3xl bg-[#0B0E14] border border-[#5C7CFA]/20 p-4">
             {summaryLoading && !displayIncidents.length ? (
               <div className="space-y-3 py-2 animate-pulse">
                 {Array.from({ length: 4 }).map((_, i) => (
@@ -1573,7 +1587,7 @@ export function MatchDetailPanel({
                 No match events yet.
               </div>
             ) : (
-              <div className="divide-y divide-white/[0.06]">
+              <div className="divide-y divide-[#5C7CFA]/15">
                 {displayIncidents.map((inc) => {
                   const isHome = inc.teamId === match.home.id;
                   return (
@@ -1587,7 +1601,7 @@ export function MatchDetailPanel({
                               ? 'w-3 h-4 rounded-[2px] bg-[#FDB022]'
                               : inc.isGoal
                                 ? 'w-3 h-3 rounded-full bg-[#32D583]'
-                                : 'w-2 h-2 rounded-full bg-[#6B7280]'
+                                : 'w-2 h-2 rounded-full bg-[#5C7CFA]'
                         }`}
                         aria-hidden="true"
                       />
@@ -1607,7 +1621,7 @@ export function MatchDetailPanel({
         )}
 
         {!isPost && tab === 'lineups' && (
-          <div className="rounded-3xl bg-[#15171A] border border-white/[0.06] p-5">
+          <div className="rounded-3xl bg-[#0B0E14] border border-[#5C7CFA]/20 p-5">
             {summaryLoading ? (
               <div className="space-y-2.5 py-2 animate-pulse">
                 {Array.from({ length: 8 }).map((_, i) => (
@@ -1626,7 +1640,7 @@ export function MatchDetailPanel({
                   </div>
                   <div className="space-y-2">
                     {summary.homeLineup.slice(0, 11).map((p) => (
-                      <div key={p.id} className="flex items-center gap-2.5 py-1 border-b border-white/[0.05] last:border-b-0">
+                      <div key={p.id} className="flex items-center gap-2.5 py-1 border-b border-[#5C7CFA]/10 last:border-b-0">
                         <span className="w-5 font-mono-num text-[#8E94A0] shrink-0">{p.jersey || '—'}</span>
                         <span className="truncate text-[#F1F3F5]">{p.name}</span>
                       </div>
@@ -1639,7 +1653,7 @@ export function MatchDetailPanel({
                   </div>
                   <div className="space-y-2">
                     {summary.awayLineup.slice(0, 11).map((p) => (
-                      <div key={p.id} className="flex items-center gap-2.5 py-1 border-b border-white/[0.05] last:border-b-0">
+                      <div key={p.id} className="flex items-center gap-2.5 py-1 border-b border-[#5C7CFA]/10 last:border-b-0">
                         <span className="w-5 font-mono-num text-[#8E94A0] shrink-0">{p.jersey || '—'}</span>
                         <span className="truncate text-[#F1F3F5]">{p.name}</span>
                       </div>
