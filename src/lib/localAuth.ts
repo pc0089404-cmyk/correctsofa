@@ -36,9 +36,65 @@ export function fetchWithTimeout(
   });
 }
 
+/**
+ * Simple CORS GET without custom headers or cache directives (prevents CORS preflight
+ * 403 rejections from strict WebViews/CDNs on site.api.espn.com) with XMLHttpRequest fallback.
+ */
+export async function simpleCorsJsonGet<T = Record<string, unknown>>(
+  url: string,
+  timeoutMs = 10000
+): Promise<{ ok: boolean; status: number; data: T | null }> {
+  try {
+    const controller = typeof AbortController !== 'undefined' ? new AbortController() : null;
+    const timer = controller ? window.setTimeout(() => controller.abort(), timeoutMs) : 0;
+    try {
+      const res = await fetch(url, controller ? { signal: controller.signal } : undefined);
+      const text = await res.text();
+      if (res.ok) {
+        const parsed = JSON.parse(text) as T;
+        if (parsed && typeof parsed === 'object') {
+          return { ok: true, status: res.status, data: parsed };
+        }
+      }
+      return { ok: false, status: res.status, data: null };
+    } finally {
+      if (timer) window.clearTimeout(timer);
+    }
+  } catch {
+    // Fallback to XMLHttpRequest for older Android WebViews where fetch/AbortController fails
+    try {
+      return await new Promise((resolve) => {
+        const xhr = new XMLHttpRequest();
+        xhr.open('GET', url, true);
+        xhr.timeout = timeoutMs;
+        xhr.onload = () => {
+          try {
+            if (xhr.status >= 200 && xhr.status < 300 && xhr.responseText) {
+              const parsed = JSON.parse(xhr.responseText) as T;
+              if (parsed && typeof parsed === 'object') {
+                resolve({ ok: true, status: xhr.status, data: parsed });
+                return;
+              }
+            }
+          } catch {
+            // ignore parse error
+          }
+          resolve({ ok: false, status: xhr.status || 0, data: null });
+        };
+        xhr.onerror = () => resolve({ ok: false, status: 0, data: null });
+        xhr.ontimeout = () => resolve({ ok: false, status: 0, data: null });
+        xhr.send();
+      });
+    } catch {
+      return { ok: false, status: 0, data: null };
+    }
+  }
+}
+
 export async function safeFetchJson<T = Record<string, unknown>>(
   input: RequestInfo | URL,
-  init?: RequestInit
+  init?: RequestInit,
+  timeoutMs = 8000
 ): Promise<{ ok: boolean; status: number; isJson: boolean; data: T | null }> {
   try {
     const res = await fetchWithTimeout(
@@ -48,7 +104,7 @@ export async function safeFetchJson<T = Record<string, unknown>>(
         credentials: 'same-origin',
         ...init,
       },
-      10000
+      timeoutMs
     );
     const raw = await res.text();
     try {

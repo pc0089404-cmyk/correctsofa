@@ -10,7 +10,7 @@ import {
   WebsiteVote,
 } from '../types';
 import { computeMatchPrediction } from './predictions';
-import { fetchWithTimeout, safeFetchJson } from './localAuth';
+import { safeFetchJson, simpleCorsJsonGet } from './localAuth';
 
 const ESPN_LEAGUE_NAME_MAP: Record<string, { slug: string; name: string; country: string }> = {
   '23': { slug: 'eng.1', name: 'Premier League', country: 'England' },
@@ -242,39 +242,119 @@ function safeNormalizeEvents(
   return out;
 }
 
+function compactToIsoDate(compact: string): string {
+  if (/^\d{8}$/.test(compact)) {
+    return `${compact.slice(0, 4)}-${compact.slice(4, 6)}-${compact.slice(6, 8)}`;
+  }
+  const d = new Date();
+  return `${d.getUTCFullYear()}-${String(d.getUTCMonth() + 1).padStart(2, '0')}-${String(d.getUTCDate()).padStart(2, '0')}`;
+}
+
+function normalizeSportsDbEvent(ev: Record<string, any>): MatchItem | null {
+  try {
+    const id = String(ev?.idEvent || '');
+    const homeName = String(ev?.strHomeTeam || '').trim();
+    const awayName = String(ev?.strAwayTeam || '').trim();
+    if (!id || !homeName || !awayName) return null;
+
+    const statusStr = String(ev?.strStatus || '').toUpperCase();
+    const hs = ev?.intHomeScore !== null && ev?.intHomeScore !== undefined && ev?.intHomeScore !== ''
+      ? Number.parseInt(String(ev.intHomeScore), 10)
+      : null;
+    const as = ev?.intAwayScore !== null && ev?.intAwayScore !== undefined && ev?.intAwayScore !== ''
+      ? Number.parseInt(String(ev.intAwayScore), 10)
+      : null;
+
+    let state: MatchState = 'pre';
+    if (/FT|AET|AP|POST|CANC|FINISHED/.test(statusStr) || (hs !== null && as !== null && !/LIVE|1H|2H|HT/.test(statusStr))) {
+      state = 'post';
+    } else if (/LIVE|1H|2H|HT|ET|PEN|IN\s*PLAY/.test(statusStr) || /^\d+'/.test(statusStr)) {
+      state = 'in';
+    }
+
+    const isoDate = ev?.strTimestamp
+      ? (String(ev.strTimestamp).endsWith('Z') ? String(ev.strTimestamp) : `${ev.strTimestamp}Z`)
+      : `${ev?.dateEvent || compactToIsoDate('')}T${ev?.strTime || '15:00:00'}Z`;
+
+    const makeAbbr = (n: string) => n.replace(/[^A-Za-z0-9]/g, '').slice(0, 3).toUpperCase() || 'FC';
+
+    return {
+      id: `tsdb-${id}`,
+      date: isoDate,
+      name: `${homeName} vs ${awayName}`,
+      shortName: `${makeAbbr(homeName)} vs ${makeAbbr(awayName)}`,
+      leagueId: String(ev?.idLeague || 'tsdb'),
+      leagueSlug: 'all',
+      leagueName: String(ev?.strLeague || 'Football'),
+      country: String(ev?.strCountry || 'World'),
+      roundName: ev?.intRound ? `Round ${ev.intRound}` : '',
+      state,
+      statusName: statusStr || (state === 'pre' ? 'STATUS_SCHEDULED' : 'STATUS_FINAL'),
+      statusDetail: statusStr || (state === 'pre' ? 'Scheduled' : 'FT'),
+      shortDetail: state === 'in' ? (String(ev?.strProgress || statusStr || 'LIVE')) : state === 'post' ? 'FT' : 'Scheduled',
+      displayClock: state === 'in' ? String(ev?.strProgress || statusStr || 'LIVE') : '',
+      period: state === 'in' ? 1 : state === 'post' ? 2 : 0,
+      venue: String(ev?.strVenue || ''),
+      broadcast: '',
+      home: {
+        id: String(ev?.idHomeTeam || `${id}-h`),
+        name: homeName,
+        shortName: homeName,
+        abbreviation: makeAbbr(homeName),
+        logo: parseSafeLogo(ev?.strHomeTeamBadge),
+        color: '#2563EB',
+        score: Number.isFinite(hs as number) ? (hs as number) : 0,
+        form: '',
+        record: '',
+        firstHalfScore: null,
+        varActive: false,
+        scoreCorrected: false,
+      },
+      away: {
+        id: String(ev?.idAwayTeam || `${id}-a`),
+        name: awayName,
+        shortName: awayName,
+        abbreviation: makeAbbr(awayName),
+        logo: parseSafeLogo(ev?.strAwayTeamBadge),
+        color: '#3B82F6',
+        score: Number.isFinite(as as number) ? (as as number) : 0,
+        form: '',
+        record: '',
+        firstHalfScore: null,
+        varActive: false,
+        scoreCorrected: false,
+      },
+      odds: null,
+      incidents: [],
+    };
+  } catch {
+    return null;
+  }
+}
+
 export async function fetchMatchesWithFallback(dateCompact: string): Promise<{ matches: MatchItem[]; error?: string }> {
   const apiUrl = `/api/matches?date=${encodeURIComponent(dateCompact)}&league=all`;
 
-  // 1) Primary server feed (with 1 fast retry in case of momentary proxy/restart hiccup)
-  for (let attempt = 0; attempt < 2; attempt++) {
-    const serverRes = await safeFetchJson<{ matches?: MatchItem[]; error?: string }>(apiUrl);
-    if (serverRes.isJson && serverRes.ok && Array.isArray(serverRes.data?.matches)) {
-      return { matches: serverRes.data.matches };
-    }
-    if (attempt === 0) {
-      await new Promise((r) => window.setTimeout(r, 450));
-    }
+  // 1) Primary server feed (fast 5.5s timeout so cookie-blocked iframes/APKs fall through immediately)
+  const serverRes = await safeFetchJson<{ matches?: MatchItem[]; error?: string }>(apiUrl, undefined, 5500);
+  if (serverRes.isJson && serverRes.ok && Array.isArray(serverRes.data?.matches)) {
+    return { matches: serverRes.data.matches };
   }
 
-  // 2) Direct CORS fallback via ESPN live soccer scoreboard (portable AbortController, no credentials)
+  // 2) Direct zero-preflight CORS fallback across both ESPN API hostnames (with XHR fallback)
   const fallbackUrls = [
     `https://site.api.espn.com/apis/site/v2/sports/soccer/all/scoreboard?dates=${encodeURIComponent(dateCompact)}&limit=500`,
-    `https://site.api.espn.com/apis/site/v2/sports/soccer/all/scoreboard?limit=200`,
+    `https://site.web.api.espn.com/apis/site/v2/sports/soccer/all/scoreboard?dates=${encodeURIComponent(dateCompact)}&limit=500`,
+    `https://site.web.api.espn.com/apis/site/v2/sports/soccer/all/scoreboard?limit=200`,
   ];
 
-  let lastError = 'Unable to reach live football feed.';
   for (const url of fallbackUrls) {
-    try {
-      const res = await fetchWithTimeout(url, { cache: 'no-store' }, 9000);
-      if (!res.ok) {
-        lastError = 'Could not load football fixtures.';
-        continue;
-      }
-      const json = (await res.json()) as { events?: Record<string, any>[] };
-      const rawEvents = Array.isArray(json?.events) ? json.events : [];
+    const res = await simpleCorsJsonGet<{ events?: Record<string, any>[] }>(url, 10000);
+    if (res.ok && res.data) {
+      const rawEvents = Array.isArray(res.data.events) ? res.data.events : [];
       const normalized = safeNormalizeEvents(rawEvents);
 
-      // Reconcile overdue 'pre' fixtures directly via ESPN summary endpoint (portable timeout)
+      // Reconcile overdue 'pre' fixtures directly via ESPN summary endpoint
       const nowMs = Date.now();
       const overdue = normalized
         .filter((m) => {
@@ -287,43 +367,34 @@ export async function fetchMatchesWithFallback(dateCompact: string): Promise<{ m
       if (overdue.length > 0) {
         const reconcileTask = Promise.all(
           overdue.map(async (m) => {
-            try {
-              const sr = await fetchWithTimeout(
-                `https://site.api.espn.com/apis/site/v2/sports/soccer/all/summary?event=${encodeURIComponent(m.id)}`,
-                { cache: 'no-store' },
-                1500
-              );
-              if (!sr.ok) return;
-              const sj = (await sr.json()) as { header?: { competitions?: Array<Record<string, any>> } };
-              const comp = sj?.header?.competitions?.[0];
-              const st = comp?.status?.type;
-              if (!st) return;
-              const nextState = String(st.state || 'pre');
-              const statusName = String(st.name || '');
-              const isStopped = /POSTPONED|CANCELED|CANCELLED|ABANDONED|FORFEIT/i.test(statusName);
-              if (nextState === 'in' || nextState === 'post' || isStopped) {
-                m.state = nextState === 'in' ? 'in' : 'post';
-                m.statusName = statusName;
-                m.statusDetail = String(st.detail || m.statusDetail);
-                m.shortDetail = String(st.shortDetail || m.shortDetail);
-                m.displayClock = String(comp?.status?.displayClock || m.displayClock);
-                m.period = Number(comp?.status?.period || m.period);
-              }
-            } catch {
-              // keep existing
+            const sr = await simpleCorsJsonGet<{ header?: { competitions?: Array<Record<string, any>> } }>(
+              `https://site.api.espn.com/apis/site/v2/sports/soccer/all/summary?event=${encodeURIComponent(m.id)}`,
+              1800
+            );
+            const comp = sr.data?.header?.competitions?.[0];
+            const st = comp?.status?.type;
+            if (!st) return;
+            const nextState = String(st.state || 'pre');
+            const statusName = String(st.name || '');
+            const isStopped = /POSTPONED|CANCELED|CANCELLED|ABANDONED|FORFEIT/i.test(statusName);
+            if (nextState === 'in' || nextState === 'post' || isStopped) {
+              m.state = nextState === 'in' ? 'in' : 'post';
+              m.statusName = statusName;
+              m.statusDetail = String(st.detail || m.statusDetail);
+              m.shortDetail = String(st.shortDetail || m.shortDetail);
+              m.displayClock = String(comp?.status?.displayClock || m.displayClock);
+              m.period = Number(comp?.status?.period || m.period);
             }
           })
         );
-        await Promise.race([reconcileTask, new Promise((r) => window.setTimeout(r, 1200))]);
+        await Promise.race([reconcileTask, new Promise((r) => window.setTimeout(r, 1400))]);
       }
 
       return { matches: sortMatchesList(normalized) };
-    } catch {
-      lastError = 'Unable to reach live football feed.';
     }
   }
 
-  // 3) Final fallback: parallel fetch of major leagues individually
+  // 3) Parallel fetch of major leagues individually (handles strict payload caps or blocked 'all' endpoint)
   try {
     const topLeagues = [
       { slug: 'eng.1', name: 'Premier League', country: 'England' },
@@ -335,14 +406,12 @@ export async function fetchMatchesWithFallback(dateCompact: string): Promise<{ m
     ];
     const settled = await Promise.allSettled(
       topLeagues.map(async (lg) => {
-        const r = await fetchWithTimeout(
-          `https://site.api.espn.com/apis/site/v2/sports/soccer/${lg.slug}/scoreboard?dates=${encodeURIComponent(dateCompact)}`,
-          { cache: 'no-store' },
-          7000
+        const r = await simpleCorsJsonGet<{ events?: Record<string, any>[] }>(
+          `https://site.web.api.espn.com/apis/site/v2/sports/soccer/${lg.slug}/scoreboard?dates=${encodeURIComponent(dateCompact)}`,
+          8000
         );
-        if (!r.ok) return [];
-        const j = (await r.json()) as { events?: Record<string, any>[] };
-        return safeNormalizeEvents(Array.isArray(j?.events) ? j.events : [], lg);
+        if (!r.ok || !r.data) return [];
+        return safeNormalizeEvents(Array.isArray(r.data.events) ? r.data.events : [], lg);
       })
     );
     const merged: MatchItem[] = [];
@@ -366,7 +435,25 @@ export async function fetchMatchesWithFallback(dateCompact: string): Promise<{ m
     // ignore
   }
 
-  return { matches: [], error: lastError };
+  // 4) Independent backup sports API (TheSportsDB — works with full CORS when ESPN is blocked by ISP/carrier)
+  try {
+    const tsdb = await simpleCorsJsonGet<{ events?: Record<string, any>[] | null }>(
+      `https://www.thesportsdb.com/api/v1/json/123/eventsday.php?d=${encodeURIComponent(compactToIsoDate(dateCompact))}&s=Soccer`,
+      8500
+    );
+    if (tsdb.ok && tsdb.data) {
+      const list = (Array.isArray(tsdb.data.events) ? tsdb.data.events : [])
+        .map(normalizeSportsDbEvent)
+        .filter((x): x is MatchItem => Boolean(x));
+      if (list.length > 0 || tsdb.data.events === null || Array.isArray(tsdb.data.events)) {
+        return { matches: sortMatchesList(list) };
+      }
+    }
+  } catch {
+    // ignore
+  }
+
+  return { matches: [], error: 'Unable to reach live football feed.' };
 }
 
 export async function fetchMatchSummaryWithFallback(eventId: string): Promise<MatchSummary | null> {
@@ -378,12 +465,12 @@ export async function fetchMatchSummaryWithFallback(eventId: string): Promise<Ma
   }
 
   try {
-    const res = await fetch(
+    const res = await simpleCorsJsonGet<Record<string, any>>(
       `https://site.api.espn.com/apis/site/v2/sports/soccer/all/summary?event=${encodeURIComponent(eventId)}`,
-      { cache: 'no-store' }
+      8000
     );
-    if (!res.ok) return null;
-    const json = (await res.json()) as Record<string, any>;
+    if (!res.ok || !res.data) return null;
+    const json = res.data;
     const comp = json.header?.competitions?.[0] || {};
     const matchState = String(comp?.status?.type?.state || 'pre');
     const competitors: Record<string, any>[] = Array.isArray(comp?.competitors) ? comp.competitors : [];
@@ -692,7 +779,9 @@ export async function fetchStandingsWithFallback(
   slug: string
 ): Promise<{ rows: StandingRow[]; leagueName: string; country: string; error?: string }> {
   const serverRes = await safeFetchJson<{ rows?: StandingRow[]; leagueName?: string; country?: string; error?: string }>(
-    `/api/standings?league=${encodeURIComponent(slug)}`
+    `/api/standings?league=${encodeURIComponent(slug)}`,
+    undefined,
+    5500
   );
   if (serverRes.isJson && serverRes.ok && Array.isArray(serverRes.data?.rows)) {
     return {
@@ -703,9 +792,12 @@ export async function fetchStandingsWithFallback(
   }
 
   try {
-    const res = await fetch(`https://site.api.espn.com/apis/v2/sports/soccer/${encodeURIComponent(slug)}/standings`);
-    if (!res.ok) return { rows: [], leagueName: slug, country: '', error: 'Could not load standings.' };
-    const json = (await res.json()) as Record<string, any>;
+    const res = await simpleCorsJsonGet<Record<string, any>>(
+      `https://site.api.espn.com/apis/v2/sports/soccer/${encodeURIComponent(slug)}/standings`,
+      9000
+    );
+    if (!res.ok || !res.data) return { rows: [], leagueName: slug, country: '', error: 'Could not load standings.' };
+    const json = res.data;
     const child = json.children?.[0] || json;
     const entries: Record<string, any>[] = Array.isArray(child?.standings?.entries) ? child.standings.entries : [];
     const getStat = (stats: Record<string, any>[], name: string): number => {
@@ -745,19 +837,21 @@ export async function fetchLeagueMatchesWithFallback(
   name: string
 ): Promise<{ matches: MatchItem[]; error?: string }> {
   const serverRes = await safeFetchJson<{ matches?: MatchItem[]; error?: string }>(
-    `/api/leagues/${encodeURIComponent(slug)}/matches`
+    `/api/leagues/${encodeURIComponent(slug)}/matches`,
+    undefined,
+    5500
   );
   if (serverRes.isJson && serverRes.ok && Array.isArray(serverRes.data?.matches)) {
     return { matches: serverRes.data.matches };
   }
 
   try {
-    const res = await fetch(`https://site.api.espn.com/apis/site/v2/sports/soccer/${encodeURIComponent(slug)}/scoreboard?limit=100`);
-    if (!res.ok) return { matches: [], error: `Could not load ${name} fixtures.` };
-    const json = (await res.json()) as { events?: Record<string, any>[] };
-    const list = (Array.isArray(json.events) ? json.events : []).map((ev) =>
-      normalizeEspnEventClient(ev, { slug, name, country: '' })
+    const res = await simpleCorsJsonGet<{ events?: Record<string, any>[] }>(
+      `https://site.api.espn.com/apis/site/v2/sports/soccer/${encodeURIComponent(slug)}/scoreboard?limit=100`,
+      9000
     );
+    if (!res.ok || !res.data) return { matches: [], error: `Could not load ${name} fixtures.` };
+    const list = safeNormalizeEvents(Array.isArray(res.data.events) ? res.data.events : [], { slug, name, country: '' });
     return { matches: sortMatchesList(list) };
   } catch {
     return { matches: [], error: `Unable to reach ${name} schedule.` };
@@ -766,19 +860,21 @@ export async function fetchLeagueMatchesWithFallback(
 
 export async function fetchSearchWithFallback(q: string): Promise<TeamSearchResult[]> {
   const serverRes = await safeFetchJson<{ teams?: TeamSearchResult[] }>(
-    `/api/search?q=${encodeURIComponent(q)}`
+    `/api/search?q=${encodeURIComponent(q)}`,
+    undefined,
+    5500
   );
   if (serverRes.isJson && serverRes.ok && Array.isArray(serverRes.data?.teams)) {
     return serverRes.data.teams;
   }
 
   try {
-    const res = await fetch(
-      `https://site.api.espn.com/apis/common/v3/search?query=${encodeURIComponent(q)}&limit=12&type=team&sport=soccer`
+    const res = await simpleCorsJsonGet<{ items?: Record<string, any>[] }>(
+      `https://site.api.espn.com/apis/common/v3/search?query=${encodeURIComponent(q)}&limit=12&type=team&sport=soccer`,
+      8000
     );
-    if (!res.ok) return [];
-    const json = (await res.json()) as { items?: Record<string, any>[] };
-    return (Array.isArray(json.items) ? json.items : []).map((item) => ({
+    if (!res.ok || !res.data) return [];
+    return (Array.isArray(res.data.items) ? res.data.items : []).map((item) => ({
       id: String(item.id || ''),
       name: String(item.displayName || item.name || ''),
       subtitle: String(item.league || 'Football Club'),
@@ -792,7 +888,9 @@ export async function fetchSearchWithFallback(q: string): Promise<TeamSearchResu
 
 export async function fetchTeamScheduleWithFallback(teamId: string): Promise<TeamSchedulePayload | null> {
   const serverRes = await safeFetchJson<TeamSchedulePayload>(
-    `/api/teams/${encodeURIComponent(teamId)}/schedule`
+    `/api/teams/${encodeURIComponent(teamId)}/schedule`,
+    undefined,
+    5500
   );
   if (serverRes.isJson && serverRes.ok && serverRes.data) {
     return serverRes.data;
@@ -800,18 +898,22 @@ export async function fetchTeamScheduleWithFallback(teamId: string): Promise<Tea
 
   try {
     const [upRes, pastRes] = await Promise.all([
-      fetch(`https://site.api.espn.com/apis/site/v2/sports/soccer/all/teams/${encodeURIComponent(teamId)}/schedule?fixture=true`),
-      fetch(`https://site.api.espn.com/apis/site/v2/sports/soccer/all/teams/${encodeURIComponent(teamId)}/schedule`),
+      simpleCorsJsonGet<Record<string, any>>(
+        `https://site.api.espn.com/apis/site/v2/sports/soccer/all/teams/${encodeURIComponent(teamId)}/schedule?fixture=true`,
+        9000
+      ),
+      simpleCorsJsonGet<Record<string, any>>(
+        `https://site.api.espn.com/apis/site/v2/sports/soccer/all/teams/${encodeURIComponent(teamId)}/schedule`,
+        9000
+      ),
     ]);
     if (!upRes.ok && !pastRes.ok) return null;
-    const upJson = upRes.ok ? ((await upRes.json()) as Record<string, any>) : {};
-    const pastJson = pastRes.ok ? ((await pastRes.json()) as Record<string, any>) : {};
-    const recent = (Array.isArray(pastJson.events) ? pastJson.events : [])
-      .map((ev: Record<string, any>) => normalizeEspnEventClient(ev))
+    const upJson = upRes.data || {};
+    const pastJson = pastRes.data || {};
+    const recent = safeNormalizeEvents(Array.isArray(pastJson.events) ? pastJson.events : [])
       .filter((m: MatchItem) => m.id && m.state === 'post')
       .slice(0, 10);
-    const upcoming = (Array.isArray(upJson.events) ? upJson.events : [])
-      .map((ev: Record<string, any>) => normalizeEspnEventClient(ev))
+    const upcoming = safeNormalizeEvents(Array.isArray(upJson.events) ? upJson.events : [])
       .filter((m: MatchItem) => m.id && m.state !== 'post')
       .slice(0, 15);
     const tm = upJson.team || pastJson.team || {};

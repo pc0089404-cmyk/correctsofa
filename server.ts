@@ -846,13 +846,28 @@ async function startServer() {
         return;
       }
 
-      const targetUrl = `https://site.api.espn.com/apis/site/v2/sports/soccer/${encodeURIComponent(leagueTarget)}/scoreboard?dates=${rawDate}&limit=500`;
-      const response = await fetch(targetUrl, {
-        headers: { 'Accept': 'application/json', 'User-Agent': 'CorrectSofa/1.0' },
-        signal: AbortSignal.timeout(6500),
-      });
+      const urls = [
+        `https://site.api.espn.com/apis/site/v2/sports/soccer/${encodeURIComponent(leagueTarget)}/scoreboard?dates=${rawDate}&limit=500`,
+        `https://site.web.api.espn.com/apis/site/v2/sports/soccer/${encodeURIComponent(leagueTarget)}/scoreboard?dates=${rawDate}&limit=500`,
+      ];
+      let response: globalThis.Response | null = null;
+      for (const u of urls) {
+        try {
+          const r = await fetch(u, {
+            headers: { Accept: 'application/json', 'User-Agent': 'CorrectSofa/1.0' },
+            signal: AbortSignal.timeout(9000),
+          });
+          if (r.ok) {
+            response = r;
+            break;
+          }
+          response = r;
+        } catch {
+          // try next host
+        }
+      }
 
-      if (!response.ok) {
+      if (!response || !response.ok) {
         if (hit) {
           res.json(hit.data);
           return;
@@ -1044,6 +1059,16 @@ async function startServer() {
       res.json(payload);
     } catch (err) {
       console.error('Matches fetch error:', err instanceof Error ? err.message : 'unknown');
+      const rawDate = typeof req.query.date === 'string' && /^\d{8}$/.test(req.query.date)
+        ? req.query.date
+        : getTodayCompact();
+      const rawLeague = typeof req.query.league === 'string' ? req.query.league.trim() : 'all';
+      const leagueTarget = rawLeague === 'all' || ALLOWED_LEAGUES.has(rawLeague) ? rawLeague : 'all';
+      const stale = scoreboardCache.get(`${leagueTarget}:${rawDate}`);
+      if (stale?.data) {
+        res.json(stale.data);
+        return;
+      }
       res.status(502).json({ error: 'Live match data is temporarily unavailable' });
     }
   });

@@ -133,7 +133,10 @@ function loadTodayMatchesSnapshot(todayCompact: string, allowStale = false): Mat
       parsed.matches.length > 0 &&
       (allowStale || (typeof parsed.savedAt === 'number' && Date.now() - parsed.savedAt < 5 * 60_000))
     ) {
-      return parsed.matches;
+      return parsed.matches.map((m) => ({
+        ...m,
+        incidents: Array.isArray(m?.incidents) ? m.incidents : [],
+      }));
     }
     return [];
   } catch {
@@ -712,7 +715,10 @@ export default function App() {
           }
           return;
         }
-        const rawList = result.matches;
+        const rawList = (Array.isArray(result.matches) ? result.matches : []).map((m) => ({
+          ...m,
+          incidents: Array.isArray(m?.incidents) ? m.incidents : [],
+        }));
 
         // Detect live Score Corrections (score drops during polling -> flag specific team for 4 min + toast)
         const nowTs = Date.now();
@@ -744,10 +750,14 @@ export default function App() {
           return m;
         });
 
-        // Detect live events (kickoff, goal, penalty, red card, HT, 2H, FT, soon)
-        const detected = detectMatchAlerts(prevMatchesRef.current, list, subscribedIdsRef.current);
-        for (const ev of detected) {
-          dispatchAlert(ev);
+        // Detect live events safely (never allow notification logic to fail the match feed)
+        try {
+          const detected = detectMatchAlerts(prevMatchesRef.current, list, subscribedIdsRef.current);
+          for (const ev of detected) {
+            dispatchAlert(ev);
+          }
+        } catch {
+          // ignore alert detection error
         }
 
         matchesCacheRef.current.set(targetCompact, list);
