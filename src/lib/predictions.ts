@@ -268,8 +268,8 @@ function pickCoherentFullTime(
         let w = opt.probability;
         const tot = opt.home + opt.away;
         if (lambdaH + lambdaA >= 2.3 && tot === 0) w *= 0.55;
-        if (lambdaH >= 0.9 && lambdaA >= 0.72 && opt.home >= 1 && opt.away >= 1) {
-          w *= 1.24; // Both sides carry real xG -> favor BTTS scorelines like 2-1 / 1-1 / 1-2
+        if (lambdaH >= 1.05 && lambdaA >= 0.92 && opt.home >= 1 && opt.away >= 1) {
+          w *= 1.24; // Both sides carry strong scoring xG -> favor BTTS scorelines like 2-1 / 1-1 / 1-2
         }
         if (edge >= 0.4 && opt.home <= opt.away) w *= 0.5;
         if (edge <= -0.4 && opt.away <= opt.home) w *= 0.5;
@@ -602,7 +602,7 @@ export function computeMatchPrediction(match: MatchItem): MatchPrediction {
   const mSum = baseMatrix4.flat().reduce((acc, v) => acc + v, 0) || 1;
   const matrix = baseMatrix4.map((row) => row.map((v) => Math.round((v / mSum) * 1000) / 10));
 
-  return {
+  const rawPred: MatchPrediction = {
     expectedHome: Math.round(base.lambdaH * 100) / 100,
     expectedAway: Math.round(base.lambdaA * 100) / 100,
     expected1HHome,
@@ -643,6 +643,198 @@ export function computeMatchPrediction(match: MatchItem): MatchPrediction {
     modelSource,
     isLiveAdjusted,
     lockedFirstHalf,
+  };
+
+  return reconcilePredictionMarkets(rawPred, match);
+}
+
+/**
+ * Ensures 100% logical & mathematical consistency between the displayed Full-Time
+ * score (e.g. 2-1) and every derived market (BTTS/GG-NG, Over/Under, 1X2 Winner,
+ * Draw No Bet, Double Chance, and Safe Pick) so contradictory pairs like
+ * "2-1 + BTTS No" or "2-1 + Under 2.5" can NEVER appear.
+ */
+export function reconcilePredictionMarkets(
+  pred: MatchPrediction,
+  match: MatchItem,
+  overrideFtScore?: string | null
+): MatchPrediction {
+  let ftH = pred.fullTimePick.home;
+  let ftA = pred.fullTimePick.away;
+  let fullTimePick = pred.fullTimePick;
+  let firstHalfPick = pred.firstHalfPick;
+  let secondHalfPick = pred.secondHalfPick;
+
+  if (overrideFtScore) {
+    const parts = overrideFtScore.split('-').map((s) => Number.parseInt(s.trim(), 10));
+    if (Number.isFinite(parts[0]) && Number.isFinite(parts[1]) && parts[0] >= 0 && parts[1] >= 0) {
+      ftH = parts[0];
+      ftA = parts[1];
+      if (ftH !== pred.fullTimePick.home || ftA !== pred.fullTimePick.away) {
+        fullTimePick = {
+          home: ftH,
+          away: ftA,
+          label: `${ftH} - ${ftA}`,
+          probability: pred.fullTimePick.probability,
+        };
+        if (firstHalfPick.home > ftH || firstHalfPick.away > ftA) {
+          const split = splitIntoHalves(ftH, ftA, match.id);
+          firstHalfPick = { ...firstHalfPick, home: split.htH, away: split.htA, label: `${split.htH} - ${split.htA}` };
+          secondHalfPick = { ...secondHalfPick, home: split.shH, away: split.shA, label: `${split.shH} - ${split.shA}` };
+        } else {
+          const shH = Math.max(0, ftH - firstHalfPick.home);
+          const shA = Math.max(0, ftA - firstHalfPick.away);
+          secondHalfPick = { ...secondHalfPick, home: shH, away: shA, label: `${shH} - ${shA}` };
+        }
+      }
+    }
+  }
+
+  const ftTotal = ftH + ftA;
+  const bothScore = ftH >= 1 && ftA >= 1;
+
+  // 1. BTTS (GG / NG) MUST strictly match ftH & ftA
+  let probBttsYes = pred.probBttsYes;
+  let probBttsNo = pred.probBttsNo;
+  let ggNgPick: MatchPrediction['ggNgPick'] = pred.ggNgPick;
+
+  if (bothScore) {
+    probBttsYes = Math.max(probBttsYes, Math.min(84, 56 + ftTotal * 3));
+    probBttsNo = Math.max(10, 100 - probBttsYes);
+    ggNgPick = 'GG (Yes)';
+  } else {
+    probBttsNo = Math.max(probBttsNo, Math.min(86, 58 + (ftTotal === 0 ? 12 : 4)));
+    probBttsYes = Math.max(10, 100 - probBttsNo);
+    ggNgPick = 'NG (No)';
+  }
+
+  // 2. Goals Over/Under MUST align with ftTotal
+  const probOver15 =
+    ftTotal >= 2
+      ? Math.max(pred.probOver15, Math.min(92, 64 + (ftTotal - 2) * 10))
+      : Math.min(pred.probOver15, ftTotal === 0 ? 34 : 46);
+  const probOver25 =
+    ftTotal >= 3
+      ? Math.max(pred.probOver25, Math.min(88, 56 + (ftTotal - 3) * 10))
+      : Math.min(pred.probOver25, ftTotal === 2 ? 46 : 32);
+  const probOver35 =
+    ftTotal >= 4
+      ? Math.max(pred.probOver35, Math.min(84, 55 + (ftTotal - 4) * 10))
+      : Math.min(pred.probOver35, ftTotal === 3 ? 44 : 24);
+
+  const htTotal = firstHalfPick.home + firstHalfPick.away;
+  const prob1HOver05 =
+    htTotal >= 1
+      ? Math.max(pred.prob1HOver05, 62)
+      : ftTotal <= 1
+        ? Math.min(pred.prob1HOver05, 48)
+        : pred.prob1HOver05;
+  const prob1HOver15 =
+    htTotal >= 2
+      ? Math.max(pred.prob1HOver15, 56)
+      : Math.min(pred.prob1HOver15, 44);
+
+  // 3. Winner (1X2), Draw No Bet & Double Chance MUST cover predicted FT outcome
+  let pH = pred.probHomeWin;
+  let pD = pred.probDraw;
+  let pA = pred.probAwayWin;
+
+  if (ftH > ftA && (pH <= pA || pH < pD)) {
+    const targetH = Math.max(pH, pD + 6, pA + 10, 48);
+    const rem = Math.max(10, 100 - targetH);
+    const baseRem = Math.max(1, pD + pA);
+    pH = Math.min(86, targetH);
+    pD = Math.round((pD / baseRem) * rem);
+    pA = Math.max(4, 100 - pH - pD);
+  } else if (ftA > ftH && (pA <= pH || pA < pD)) {
+    const targetA = Math.max(pA, pD + 6, pH + 10, 48);
+    const rem = Math.max(10, 100 - targetA);
+    const baseRem = Math.max(1, pD + pH);
+    pA = Math.min(86, targetA);
+    pD = Math.round((pD / baseRem) * rem);
+    pH = Math.max(4, 100 - pA - pD);
+  } else if (ftH === ftA && pD < Math.max(pH, pA)) {
+    // Keep draw competitive when draw scoreline (e.g. 1-1 or 0-0) is predicted
+    const targetD = Math.max(pD, 36);
+    const rem = Math.max(20, 100 - targetD);
+    const baseRem = Math.max(1, pH + pA);
+    pD = targetD;
+    pH = Math.round((pH / baseRem) * rem);
+    pA = Math.max(8, 100 - pD - pH);
+  }
+
+  const winnerPick: MatchPrediction['winnerPick'] =
+    ftH > ftA
+      ? { code: '1', label: `${match.home.shortName} Win`, probability: pH }
+      : ftA > ftH
+        ? { code: '2', label: `${match.away.shortName} Win`, probability: pA }
+        : { code: 'X', label: 'Draw', probability: pD };
+
+  const prob1X = Math.min(99, pH + pD);
+  const probX2 = Math.min(99, pD + pA);
+  const prob12 = Math.min(99, pH + pA);
+
+  const dnbDen = Math.max(1, pH + pA);
+  const probHomeDnb = ftH > ftA ? Math.max(Math.round((pH / dnbDen) * 100), 56) : ftA > ftH ? Math.min(Math.round((pH / dnbDen) * 100), 44) : Math.round((pH / dnbDen) * 100);
+  const probAwayDnb = Math.max(0, 100 - probHomeDnb);
+
+  const allDc: { code: '1X' | 'X2' | '12'; label: string; probability: number }[] = [
+    { code: '1X', label: `${match.home.abbreviation} or Draw`, probability: prob1X },
+    { code: 'X2', label: `Draw or ${match.away.abbreviation}`, probability: probX2 },
+    { code: '12', label: `${match.home.abbreviation} or ${match.away.abbreviation}`, probability: prob12 },
+  ];
+  const validDc = allDc
+    .filter((dc) => {
+      if (ftH > ftA) return dc.code === '1X' || dc.code === '12';
+      if (ftA > ftH) return dc.code === 'X2' || dc.code === '12';
+      return dc.code === '1X' || dc.code === 'X2';
+    })
+    .sort((a, b) => b.probability - a.probability);
+  const doubleChanceBest = validDc[0] || allDc.sort((a, b) => b.probability - a.probability)[0];
+
+  const safeCandidates = [
+    { market: 'Double Chance', pick: `${doubleChanceBest.code} (${doubleChanceBest.label})`, probability: doubleChanceBest.probability },
+    {
+      market: 'Over / Under 1.5',
+      pick: probOver15 >= 54 ? 'Over 1.5 Goals' : 'Under 3.5 Goals',
+      probability: probOver15 >= 54 ? probOver15 : Math.max(0, 100 - probOver35),
+    },
+    {
+      market: '1st Half Goals',
+      pick: prob1HOver05 >= 62 ? '1H Over 0.5' : '1H Under 1.5',
+      probability: prob1HOver05 >= 62 ? prob1HOver05 : Math.max(0, 100 - prob1HOver15),
+    },
+    { market: 'GG / NG (BTTS)', pick: ggNgPick, probability: ggNgPick === 'GG (Yes)' ? probBttsYes : probBttsNo },
+  ]
+    .filter((c) => !(match.state === 'in' && c.probability >= 100))
+    .sort((a, b) => b.probability - a.probability);
+
+  const safePick = safeCandidates[0] || pred.safePick;
+
+  return {
+    ...pred,
+    firstHalfPick,
+    secondHalfPick,
+    fullTimePick,
+    probHomeWin: pH,
+    probDraw: pD,
+    probAwayWin: pA,
+    probBttsYes,
+    probBttsNo,
+    ggNgPick,
+    prob1X,
+    probX2,
+    prob12,
+    doubleChanceBest,
+    probHomeDnb,
+    probAwayDnb,
+    prob1HOver05,
+    prob1HOver15,
+    probOver15,
+    probOver25,
+    probOver35,
+    winnerPick,
+    safePick,
   };
 }
 

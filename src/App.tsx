@@ -18,7 +18,7 @@ import {
   User,
   X,
 } from 'lucide-react';
-import { computeMatchPrediction } from './lib/predictions';
+import { computeMatchPrediction, reconcilePredictionMarkets } from './lib/predictions';
 import {
   AlertCategoryPrefs,
   detectMatchAlerts,
@@ -843,11 +843,23 @@ export default function App() {
   const predictionsCacheRef = useRef<Map<string, MatchPrediction>>(new Map());
   const getOrLockPrediction = useCallback((m: MatchItem): MatchPrediction => {
     let pred = predictionsCacheRef.current.get(m.id);
+    let dirtyStorage = false;
     if (!pred) {
       try {
         const saved = window.localStorage.getItem(`correctsofa-locked-pred-v3-${m.id}`);
         if (saved) {
-          pred = JSON.parse(saved) as MatchPrediction;
+          const parsed = JSON.parse(saved) as MatchPrediction;
+          const reconciled = reconcilePredictionMarkets(parsed, m);
+          if (
+            reconciled.ggNgPick !== parsed.ggNgPick ||
+            reconciled.probBttsYes !== parsed.probBttsYes ||
+            reconciled.winnerPick?.code !== parsed.winnerPick?.code ||
+            reconciled.doubleChanceBest?.code !== parsed.doubleChanceBest?.code ||
+            reconciled.probOver25 !== parsed.probOver25
+          ) {
+            dirtyStorage = true;
+          }
+          pred = reconciled;
         }
       } catch {
         // ignore storage errors
@@ -855,11 +867,7 @@ export default function App() {
     }
     if (!pred) {
       pred = computeMatchPrediction(m);
-      try {
-        window.localStorage.setItem(`correctsofa-locked-pred-v3-${m.id}`, JSON.stringify(pred));
-      } catch {
-        // ignore quota errors
-      }
+      dirtyStorage = true;
     }
     const liveHt =
       m.home.firstHalfScore !== null && m.away.firstHalfScore !== null
@@ -871,6 +879,13 @@ export default function App() {
           : pred.lockedFirstHalf;
     if (liveHt !== pred.lockedFirstHalf) {
       pred = { ...pred, lockedFirstHalf: liveHt };
+    }
+    if (dirtyStorage) {
+      try {
+        window.localStorage.setItem(`correctsofa-locked-pred-v3-${m.id}`, JSON.stringify(pred));
+      } catch {
+        // ignore quota errors
+      }
     }
     predictionsCacheRef.current.set(m.id, pred);
     return pred;

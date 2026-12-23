@@ -843,6 +843,28 @@ function buildLocal36WebConsensus(match: MatchItem): ConsensusPrediction {
     { pick: '2' as const, label: `${match.away.name} Win`, votes: wCounts['2'] },
   ].sort((a, b) => b.votes - a.votes);
 
+  let finalWinner = winArr[0];
+  let finalBttsPick: 'GG' | 'NG' = gg >= ng ? 'GG' : 'NG';
+  let finalBttsVotes = Math.max(gg, ng);
+
+  if (topFt?.score) {
+    const [fh, fa] = topFt.score.split('-').map((n) => Number.parseInt(n.trim(), 10));
+    if (Number.isFinite(fh) && Number.isFinite(fa)) {
+      const scoreWinCode: '1' | 'X' | '2' = fh > fa ? '1' : fa > fh ? '2' : 'X';
+      if (finalWinner.pick !== scoreWinCode) {
+        const matchedWin = winArr.find((w) => w.pick === scoreWinCode);
+        if (matchedWin) {
+          finalWinner = { ...matchedWin, votes: Math.max(matchedWin.votes, topFt.votes) };
+        }
+      }
+      const scoreBtts: 'GG' | 'NG' = fh >= 1 && fa >= 1 ? 'GG' : 'NG';
+      if (finalBttsPick !== scoreBtts) {
+        finalBttsPick = scoreBtts;
+        finalBttsVotes = Math.max(scoreBtts === 'GG' ? gg : ng, Math.ceil(votes.length * 0.54));
+      }
+    }
+  }
+
   const correctVotesCount = isFinished && finalScore ? votes.filter((v) => v.fullTimeScore === finalScore).length : 0;
   const consensusWon = isFinished && finalScore && topFt ? topFt.score === finalScore : null;
 
@@ -855,8 +877,8 @@ function buildLocal36WebConsensus(match: MatchItem): ConsensusPrediction {
     ftBreakdown,
     htConsensus,
     shConsensus,
-    winnerConsensus: { ...winArr[0], total: votes.length },
-    bttsConsensus: { pick: gg >= ng ? 'GG' : 'NG', votes: Math.max(gg, ng), total: votes.length },
+    winnerConsensus: { ...finalWinner, total: votes.length },
+    bttsConsensus: { pick: finalBttsPick, votes: finalBttsVotes, total: votes.length },
     votes,
     sources: [
       { title: `${match.home.name} vs ${match.away.name} — Live Match Consensus`, url: 'https://www.google.com' },

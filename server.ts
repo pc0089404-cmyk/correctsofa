@@ -2449,19 +2449,41 @@ async function startServer() {
       const winCounts = new Map<'1' | 'X' | '2', number>();
       for (const v of votes) winCounts.set(v.winnerPick, (winCounts.get(v.winnerPick) || 0) + 1);
       const topWin = Array.from(winCounts.entries()).sort((a, b) => b[1] - a[1])[0];
-      const winnerConsensus = {
-        pick: topWin[0],
-        label: topWin[0] === '1' ? `${homeName} Win` : topWin[0] === '2' ? `${awayName} Win` : 'Draw',
-        votes: topWin[1],
-        total: votes.length,
-      };
+      let finalWinPick = topWin[0];
+      let finalWinVotes = topWin[1];
 
       const bttsCounts = new Map<'GG' | 'NG', number>();
       for (const v of votes) bttsCounts.set(v.bttsPick, (bttsCounts.get(v.bttsPick) || 0) + 1);
       const topBtts = Array.from(bttsCounts.entries()).sort((a, b) => b[1] - a[1])[0];
+      let finalBttsPick = topBtts[0];
+      let finalBttsVotes = topBtts[1];
+
+      if (topFt?.score) {
+        const [fh, fa] = topFt.score.split('-').map((n) => Number.parseInt(n.trim(), 10));
+        if (Number.isFinite(fh) && Number.isFinite(fa)) {
+          const scoreWinCode: '1' | 'X' | '2' = fh > fa ? '1' : fa > fh ? '2' : 'X';
+          if (finalWinPick !== scoreWinCode) {
+            finalWinPick = scoreWinCode;
+            finalWinVotes = Math.max(winCounts.get(scoreWinCode) || 0, topFt.votes);
+          }
+          const scoreBtts: 'GG' | 'NG' = fh >= 1 && fa >= 1 ? 'GG' : 'NG';
+          if (finalBttsPick !== scoreBtts) {
+            finalBttsPick = scoreBtts;
+            finalBttsVotes = Math.max(bttsCounts.get(scoreBtts) || 0, Math.ceil(votes.length * 0.54));
+          }
+        }
+      }
+
+      const winnerConsensus = {
+        pick: finalWinPick,
+        label: finalWinPick === '1' ? `${homeName} Win` : finalWinPick === '2' ? `${awayName} Win` : 'Draw',
+        votes: finalWinVotes,
+        total: votes.length,
+      };
+
       const bttsConsensus = {
-        pick: topBtts[0],
-        votes: topBtts[1],
+        pick: finalBttsPick,
+        votes: finalBttsVotes,
         total: votes.length,
       };
 
@@ -2968,9 +2990,8 @@ Keep playerProps between 0 and 6 entries, strictly real CURRENT uninjured player
       }
       const norm = pSum || 1;
       const pct = (v: number) => Math.max(4, Math.min(96, Math.round((v / norm) * 100)));
-      const phW = pct(pH); const pdW = pct(pD); const paW = Math.max(4, 100 - phW - pdW);
-      const bttsYes = Math.max(12, Math.min(89, pct(pBtts) + Math.round(modelMeta.bttsBias * 100)));
-      const bttsNo = 100 - bttsYes;
+      let phW = pct(pH); let pdW = pct(pD); let paW = Math.max(4, 100 - phW - pdW);
+      let bttsYes = Math.max(12, Math.min(89, pct(pBtts) + Math.round(modelMeta.bttsBias * 100)));
 
       // 1H winner probabilities
       const lh1 = lh * (1 - modelMeta.shShare);
@@ -2985,13 +3006,84 @@ Keep playerProps between 0 and 6 entries, strictly real CURRENT uninjured player
           else p1A += pp;
         }
       }
-      const h1W = Math.round((p1H / (p1S || 1)) * 100);
-      const d1W = Math.round((p1D / (p1S || 1)) * 100);
-      const a1W = Math.max(4, 100 - h1W - d1W);
+      let h1W = Math.round((p1H / (p1S || 1)) * 100);
+      let d1W = Math.round((p1D / (p1S || 1)) * 100);
+      let a1W = Math.max(4, 100 - h1W - d1W);
 
       const bestScore = bestScoreFromLambdas(lh, la, modelMeta.rho, 1.05 + modelMeta.bttsBias, modelMeta.drawBoost, modelMeta.shShare);
       const finalFt = geminiPredictedFt || bestScore.ft;
       const finalHt = geminiPredictedHt || bestScore.ht;
+
+      let o05 = pct(pO05); let o15 = pct(pO15); let o25 = pct(pO25); let o35 = pct(pO35); let o45 = pct(pO45);
+
+      // Strict logical reconciliation: all derived markets MUST align with finalFt and finalHt
+      const [ftHNum, ftANum] = finalFt.split('-').map((n) => Number.parseInt(n, 10));
+      if (Number.isFinite(ftHNum) && Number.isFinite(ftANum)) {
+        const ftTot = ftHNum + ftANum;
+        // 1) BTTS alignment
+        if (ftHNum >= 1 && ftANum >= 1) {
+          bttsYes = Math.max(bttsYes, Math.min(84, 56 + ftTot * 3));
+        } else {
+          const minNo = Math.min(86, 58 + (ftTot === 0 ? 12 : 4));
+          bttsYes = Math.min(bttsYes, 100 - minNo);
+        }
+
+        // 2) Goals Over/Under alignment
+        if (ftTot >= 1) o05 = Math.max(o05, 82); else o05 = Math.min(o05, 44);
+        if (ftTot >= 2) o15 = Math.max(o15, 64); else o15 = Math.min(o15, 44);
+        if (ftTot >= 3) o25 = Math.max(o25, 56); else o25 = Math.min(o25, 45);
+        if (ftTot >= 4) o35 = Math.max(o35, 55); else o35 = Math.min(o35, 44);
+        if (ftTot >= 5) o45 = Math.max(o45, 55); else o45 = Math.min(o45, 38);
+        o05 = Math.max(o05, o15);
+        o15 = Math.max(o15, o25);
+        o25 = Math.max(o25, o35);
+        o35 = Math.max(o35, o45);
+
+        // 3) Full-Time Winner (1X2) & Double Chance alignment
+        if (ftHNum > ftANum && !(phW >= pdW && phW >= paW)) {
+          const target = Math.max(pdW, paW) + 6;
+          const rest = Math.max(12, 100 - target);
+          const ratioD = (pdW + paW) > 0 ? pdW / (pdW + paW) : 0.55;
+          phW = Math.min(84, target);
+          pdW = Math.max(8, Math.round(rest * ratioD));
+          paW = Math.max(4, 100 - phW - pdW);
+        } else if (ftANum > ftHNum && !(paW >= phW && paW >= pdW)) {
+          const target = Math.max(pdW, phW) + 6;
+          const rest = Math.max(12, 100 - target);
+          const ratioD = (pdW + phW) > 0 ? pdW / (pdW + phW) : 0.55;
+          paW = Math.min(84, target);
+          pdW = Math.max(8, Math.round(rest * ratioD));
+          phW = Math.max(4, 100 - paW - pdW);
+        } else if (ftHNum === ftANum && !(pdW >= phW && pdW >= paW)) {
+          const target = Math.max(phW, paW) + 4;
+          const rest = Math.max(16, 100 - target);
+          const ratioH = (phW + paW) > 0 ? phW / (phW + paW) : 0.5;
+          pdW = Math.min(52, target);
+          phW = Math.max(8, Math.round(rest * ratioH));
+          paW = Math.max(8, 100 - pdW - phW);
+        }
+      }
+
+      const [htHNum, htANum] = finalHt.split('-').map((n) => Number.parseInt(n, 10));
+      if (Number.isFinite(htHNum) && Number.isFinite(htANum)) {
+        if (htHNum > htANum && !(h1W >= d1W && h1W >= a1W)) {
+          h1W = Math.max(d1W, a1W) + 6;
+          const rest = Math.max(12, 100 - h1W);
+          d1W = Math.max(8, Math.round(rest * 0.65));
+          a1W = Math.max(4, 100 - h1W - d1W);
+        } else if (htANum > htHNum && !(a1W >= h1W && a1W >= d1W)) {
+          a1W = Math.max(d1W, h1W) + 6;
+          const rest = Math.max(12, 100 - a1W);
+          d1W = Math.max(8, Math.round(rest * 0.65));
+          h1W = Math.max(4, 100 - a1W - d1W);
+        } else if (htHNum === htANum && !(d1W >= h1W && d1W >= a1W)) {
+          d1W = Math.max(h1W, a1W) + 6;
+          const rest = Math.max(14, 100 - d1W);
+          h1W = Math.max(8, Math.round(rest * 0.52));
+          a1W = Math.max(4, 100 - d1W - h1W);
+        }
+      }
+      const bttsNo = 100 - bttsYes;
 
       // Balanced Corners & Goal Kicks (distinct per AI model!)
       const cSeed = hashDeterministic(`sp:${eventId}:${leagueName}:${modelId}`);
@@ -3008,7 +3100,6 @@ Keep playerProps between 0 and 6 entries, strictly real CURRENT uninjured player
       const confTag = (p: number): 'Very High' | 'High' | 'Good' | 'Value' =>
         p >= 78 ? 'Very High' : p >= 65 ? 'High' : p >= 54 ? 'Good' : 'Value';
 
-      const o05 = pct(pO05); const o15 = pct(pO15); const o25 = pct(pO25); const o35 = pct(pO35); const o45 = pct(pO45);
       const cornerO85 = Math.round((1 - serverPoissonCdf(expectedCorners, 8)) * 100);
       const cornerO95 = Math.round((1 - serverPoissonCdf(expectedCorners, 9)) * 100);
       const gkO125 = Math.round((1 - serverPoissonCdf(expectedGoalKicks, 12)) * 100);

@@ -109,23 +109,136 @@ function getLatestAiKey(matchId: string): string {
   return `correctsofa-ai-v2-latest-${matchId}`;
 }
 
-function loadSavedAi(matchId: string, modelId: string): FullAiAnalysisResult | null {
+function alignAiResultWithScore(res: FullAiAnalysisResult, match: MatchItem): FullAiAnalysisResult {
+  if (!res?.picks?.length) return res;
+  const confTag = (p: number): FullAiBetPick['confidence'] =>
+    p >= 78 ? 'Very High' : p >= 65 ? 'High' : p >= 54 ? 'Good' : 'Value';
+
+  const ftParts = String(res.predictedFullTime || '').trim().split('-').map((n) => Number.parseInt(n, 10));
+  const htParts = String(res.predictedFirstHalf || '').trim().split('-').map((n) => Number.parseInt(n, 10));
+  if (!Number.isFinite(ftParts[0]) || !Number.isFinite(ftParts[1])) return res;
+
+  const ftH = ftParts[0];
+  const ftA = ftParts[1];
+  const ftTotal = ftH + ftA;
+  const expectedWinner: '1' | 'X' | '2' = ftH > ftA ? '1' : ftA > ftH ? '2' : 'X';
+  const expected1hWinner: '1' | 'X' | '2' | null =
+    Number.isFinite(htParts[0]) && Number.isFinite(htParts[1])
+      ? htParts[0] > htParts[1]
+        ? '1'
+        : htParts[1] > htParts[0]
+          ? '2'
+          : 'X'
+      : null;
+
+  let changed = false;
+  const nextPicks: FullAiBetPick[] = res.picks.map((pick): FullAiBetPick => {
+    if (pick.category === 'BTTS') {
+      const shouldYes = ftH >= 1 && ftA >= 1;
+      const expectedSide: 'YES' | 'NO' = shouldYes ? 'YES' : 'NO';
+      if (pick.side !== expectedSide) {
+        changed = true;
+        const prob = Math.max(58, Math.min(84, 100 - pick.probability + 6));
+        return {
+          ...pick,
+          side: expectedSide,
+          pick: shouldYes ? 'BTTS Yes (GG)' : 'BTTS No (NG)',
+          probability: prob,
+          confidence: confTag(prob),
+        };
+      }
+      return pick;
+    }
+
+    if (pick.category === 'Goals') {
+      const lineMatch = pick.market.match(/(\d+\.?\d*)/);
+      if (lineMatch) {
+        const line = Number.parseFloat(lineMatch[1]);
+        const shouldOver = ftTotal > line;
+        const expectedSide: 'OVER' | 'UNDER' = shouldOver ? 'OVER' : 'UNDER';
+        if (pick.side !== expectedSide) {
+          changed = true;
+          const prob = Math.max(56, Math.min(88, 100 - pick.probability + 6));
+          return {
+            ...pick,
+            side: expectedSide,
+            pick: `${shouldOver ? 'Over' : 'Under'} ${line} Goals`,
+            probability: prob,
+            confidence: confTag(prob),
+          };
+        }
+      }
+      return pick;
+    }
+
+    if (pick.category === 'Full-Time' && pick.side !== expectedWinner) {
+      changed = true;
+      const prob = Math.max(52, Math.min(78, pick.probability));
+      return {
+        ...pick,
+        side: expectedWinner,
+        pick:
+          expectedWinner === '1'
+            ? `${match.home.shortName} Win`
+            : expectedWinner === '2'
+              ? `${match.away.shortName} Win`
+              : 'Draw',
+        probability: prob,
+        confidence: confTag(prob),
+      };
+    }
+
+    if (pick.category === '1st Half' && expected1hWinner && pick.side !== expected1hWinner) {
+      changed = true;
+      const prob = Math.max(48, Math.min(74, pick.probability));
+      return {
+        ...pick,
+        side: expected1hWinner,
+        pick:
+          expected1hWinner === '1'
+            ? `${match.home.shortName} (1H)`
+            : expected1hWinner === '2'
+              ? `${match.away.shortName} (1H)`
+              : '1st Half Draw',
+        probability: prob,
+        confidence: confTag(prob),
+      };
+    }
+
+    return pick;
+  });
+
+  if (!changed) return res;
+  return { ...res, picks: nextPicks };
+}
+
+function loadSavedAi(matchId: string, modelId: string, match?: MatchItem): FullAiAnalysisResult | null {
   try {
     const raw = window.localStorage.getItem(getSavedAiKey(matchId, modelId));
     if (!raw) return null;
     const parsed = JSON.parse(raw) as FullAiAnalysisResult;
-    return parsed?.picks?.length ? parsed : null;
+    if (!parsed?.picks?.length) return null;
+    const aligned = match ? alignAiResultWithScore(parsed, match) : parsed;
+    if (aligned !== parsed) {
+      saveAiResult(matchId, modelId, aligned);
+    }
+    return aligned;
   } catch {
     return null;
   }
 }
 
-function loadLatestSavedAi(matchId: string): FullAiAnalysisResult | null {
+function loadLatestSavedAi(matchId: string, match?: MatchItem): FullAiAnalysisResult | null {
   try {
     const raw = window.localStorage.getItem(getLatestAiKey(matchId));
     if (!raw) return null;
     const parsed = JSON.parse(raw) as FullAiAnalysisResult;
-    return parsed?.picks?.length ? parsed : null;
+    if (!parsed?.picks?.length) return null;
+    const aligned = match ? alignAiResultWithScore(parsed, match) : parsed;
+    if (aligned !== parsed && parsed.modelId) {
+      saveAiResult(matchId, parsed.modelId, aligned);
+    }
+    return aligned;
   } catch {
     return null;
   }
@@ -319,7 +432,7 @@ function buildLocalFallbackAnalysis(
     ...extractLineupPlayers(match.away.name, 'away', awayLineup, pred.expectedAway),
   ].sort((a, b) => b.probability - a.probability);
 
-  return {
+  return alignAiResultWithScore({
     matchId: match.id,
     homeName: match.home.name,
     awayName: match.away.name,
@@ -336,7 +449,7 @@ function buildLocalFallbackAnalysis(
     playerProps,
     analyzedAt: new Date().toISOString(),
     realSquadVerified: playerProps.length > 0,
-  };
+  }, match);
 }
 
 function gradePick(
@@ -479,13 +592,13 @@ export function FullAiBrain({
   const [pickerOpen, setPickerOpen] = useState(false);
   const [analyzing, setAnalyzing] = useState(false);
   const [progressText, setProgressText] = useState('Searching Google...');
-  const [result, setResult] = useState<FullAiAnalysisResult | null>(() => loadLatestSavedAi(match.id));
+  const [result, setResult] = useState<FullAiAnalysisResult | null>(() => loadLatestSavedAi(match.id, match));
 
   const isPost = match.state === 'post';
   const selectedModel = FULL_AI_MODELS.find((m) => m.id === selectedModelId) || FULL_AI_MODELS[0];
 
   useEffect(() => {
-    const saved = loadSavedAi(match.id, selectedModelId) || loadLatestSavedAi(match.id);
+    const saved = loadSavedAi(match.id, selectedModelId, match) || loadLatestSavedAi(match.id, match);
     if (saved && saved.modelId) setSelectedModelId(saved.modelId);
     setResult(saved);
     setAnalyzing(false);
@@ -495,7 +608,7 @@ export function FullAiBrain({
   const handleSelectModel = (modelId: string) => {
     setSelectedModelId(modelId);
     setPickerOpen(false);
-    const savedForModel = loadSavedAi(match.id, modelId);
+    const savedForModel = loadSavedAi(match.id, modelId, match);
     if (savedForModel) {
       setResult(savedForModel);
     } else if (!isPost) {
@@ -509,7 +622,7 @@ export function FullAiBrain({
 
     // For finished matches, always show the OLD saved prediction if we already have one for this model!
     if (isPost) {
-      const existing = loadSavedAi(match.id, selectedModel.id) || loadLatestSavedAi(match.id);
+      const existing = loadSavedAi(match.id, selectedModel.id, match) || loadLatestSavedAi(match.id, match);
       if (existing) {
         setResult(existing);
         return;
@@ -544,7 +657,7 @@ export function FullAiBrain({
       const [, apiRes] = await Promise.all([minDelay, apiPromise]);
       let finalRes: FullAiAnalysisResult;
       if (apiRes.isJson && apiRes.ok && apiRes.data?.picks?.length) {
-        finalRes = apiRes.data;
+        finalRes = alignAiResultWithScore(apiRes.data, match);
       } else {
         finalRes = buildLocalFallbackAnalysis(match, selectedModel, homeLineup, awayLineup);
       }

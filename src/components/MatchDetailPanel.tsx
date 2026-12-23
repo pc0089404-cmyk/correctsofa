@@ -21,7 +21,7 @@ import {
 } from 'lucide-react';
 import { AppUser, ConsensusPrediction, MatchItem, MatchPrediction, MatchSummary } from '../types';
 import { fetchConsensusWithFallback, fetchMatchSummaryWithFallback } from '../lib/liveFallback';
-import { computeSetPiecePredictions } from '../lib/predictions';
+import { computeSetPiecePredictions, reconcilePredictionMarkets } from '../lib/predictions';
 import { getLiveHalfInfo } from '../lib/liveTime';
 import { TeamCrest } from './TeamCrest';
 import { MatchPitchTracker } from './MatchPitchTracker';
@@ -245,21 +245,26 @@ export function MatchDetailPanel({
   const displayLeague = summary?.leagueName || match.leagueName;
   const displayIncidents = summary?.incidents?.length ? summary.incidents : match.incidents;
 
+  const alignedPred = useMemo(
+    () => reconcilePredictionMarkets(prediction, match, consensus?.ftConsensus?.score || null),
+    [prediction, match, consensus?.ftConsensus?.score]
+  );
+
   const hasRealOdds = Boolean(match.odds?.homeMoneyline && match.odds?.awayMoneyline);
-  const odd1 = americanToDecimal(match.odds?.homeMoneyline) || probToFairDecimal(prediction.probHomeWin);
-  const oddX = americanToDecimal(match.odds?.drawMoneyline) || probToFairDecimal(prediction.probDraw);
-  const odd2 = americanToDecimal(match.odds?.awayMoneyline) || probToFairDecimal(prediction.probAwayWin);
+  const odd1 = americanToDecimal(match.odds?.homeMoneyline) || probToFairDecimal(alignedPred.probHomeWin);
+  const oddX = americanToDecimal(match.odds?.drawMoneyline) || probToFairDecimal(alignedPred.probDraw);
+  const odd2 = americanToDecimal(match.odds?.awayMoneyline) || probToFairDecimal(alignedPred.probAwayWin);
 
   // Honest model win probability (NO fake vote counts!)
   const probStats = useMemo(() => {
-    const activePick: VoteSide = userVote || prediction.winnerPick.code;
+    const activePick: VoteSide = userVote || alignedPred.winnerPick.code;
     return {
-      p1: prediction.probHomeWin,
-      pX: prediction.probDraw,
-      p2: prediction.probAwayWin,
+      p1: alignedPred.probHomeWin,
+      pX: alignedPred.probDraw,
+      p2: alignedPred.probAwayWin,
       activePick,
     };
-  }, [prediction.probHomeWin, prediction.probDraw, prediction.probAwayWin, prediction.winnerPick.code, userVote]);
+  }, [alignedPred.probHomeWin, alignedPred.probDraw, alignedPred.probAwayWin, alignedPred.winnerPick.code, userVote]);
 
   const handleVote = (side: VoteSide) => {
     setUserVote(side);
@@ -547,7 +552,7 @@ export function MatchDetailPanel({
     const parts = headlineFtScore.split('-').map((s) => Number.parseInt(s.trim(), 10));
     const ftH = Number.isFinite(parts[0]) ? parts[0] : prediction.fullTimePick.home;
     const ftA = Number.isFinite(parts[1]) ? parts[1] : prediction.fullTimePick.away;
-    const consistentGgNg = prediction.ggNgPick;
+    const consistentGgNg = alignedPred.ggNgPick;
     const hAbbr = match.home.abbreviation.replace(/\s+/g, '').slice(0, 4);
     const aAbbr = match.away.abbreviation.replace(/\s+/g, '').slice(0, 4);
 
@@ -791,14 +796,14 @@ export function MatchDetailPanel({
             <div className="rounded-3xl bg-[#10B981]/12 border border-[#10B981]/40 px-5 py-4 flex items-center justify-between gap-3">
               <div className="min-w-0">
                 <div className="text-[12px] font-bold text-[#34D399]">
-                  Best Safe Pick · {prediction.safePick.market}
+                  Best Safe Pick · {alignedPred.safePick.market}
                 </div>
                 <div className="text-[16px] font-bold text-white truncate mt-0.5">
-                  {prediction.safePick.pick}
+                  {alignedPred.safePick.pick}
                 </div>
               </div>
               <span className="font-mono-num text-[15px] font-extrabold text-[#34D399] bg-[#10B981]/15 border border-[#10B981]/35 px-3 py-1 rounded-xl shrink-0">
-                {prediction.safePick.probability}%
+                {alignedPred.safePick.probability}%
               </span>
             </div>
 
@@ -811,15 +816,15 @@ export function MatchDetailPanel({
                   </span>
                 </div>
                 <div className="text-[12px] text-[#94A3B8] mb-2">
-                  Bivariate Poisson probability
+                  Aligned with FT score {headlineFtScore}
                 </div>
                 <div className="flex h-2.5 rounded-full overflow-hidden gap-1">
-                  <div className="bg-[#10B981] rounded-l-full" style={{ width: `${prediction.probBttsYes}%` }} />
-                  <div className="bg-[#8B5CF6] rounded-r-full" style={{ width: `${prediction.probBttsNo}%` }} />
+                  <div className="bg-[#10B981] rounded-l-full" style={{ width: `${alignedPred.probBttsYes}%` }} />
+                  <div className="bg-[#8B5CF6] rounded-r-full" style={{ width: `${alignedPred.probBttsNo}%` }} />
                 </div>
                 <div className="flex justify-between text-[13px] font-mono-num text-[#CBD5E1] mt-1.5">
-                  <span>GG (Yes): <strong className="text-[#34D399]">{prediction.probBttsYes}%</strong></span>
-                  <span>NG (No): <strong className="text-[#C4B5FD]">{prediction.probBttsNo}%</strong></span>
+                  <span>GG (Yes): <strong className="text-[#34D399]">{alignedPred.probBttsYes}%</strong></span>
+                  <span>NG (No): <strong className="text-[#C4B5FD]">{alignedPred.probBttsNo}%</strong></span>
                 </div>
               </div>
 
@@ -827,16 +832,16 @@ export function MatchDetailPanel({
                 <div className="flex items-center justify-between text-[14px] mb-3">
                   <span className="font-bold text-white">Double Chance</span>
                   <span className="text-[#FBBF24] font-bold text-[13px]">
-                    Best: {prediction.doubleChanceBest.code} ({prediction.doubleChanceBest.probability}%)
+                    Best: {alignedPred.doubleChanceBest.code} ({alignedPred.doubleChanceBest.probability}%)
                   </span>
                 </div>
                 <div className="grid grid-cols-3 gap-2.5 text-center text-[13px] font-mono-num">
                   {[
-                    { code: '1X', sub: `${hAbbr}/D`, prob: prediction.prob1X, accent: 'border-[#10B981]/45 bg-[#10B981]/12 text-[#34D399]' },
-                    { code: '12', sub: 'Any Win', prob: prediction.prob12, accent: 'border-[#8B5CF6]/45 bg-[#8B5CF6]/12 text-[#C4B5FD]' },
-                    { code: 'X2', sub: `D/${aAbbr}`, prob: prediction.probX2, accent: 'border-[#F59E0B]/45 bg-[#F59E0B]/12 text-[#FBBF24]' },
+                    { code: '1X', sub: `${hAbbr}/D`, prob: alignedPred.prob1X, accent: 'border-[#10B981]/45 bg-[#10B981]/12 text-[#34D399]' },
+                    { code: '12', sub: 'Any Win', prob: alignedPred.prob12, accent: 'border-[#8B5CF6]/45 bg-[#8B5CF6]/12 text-[#C4B5FD]' },
+                    { code: 'X2', sub: `D/${aAbbr}`, prob: alignedPred.probX2, accent: 'border-[#F59E0B]/45 bg-[#F59E0B]/12 text-[#FBBF24]' },
                   ].map((dc) => {
-                    const best = dc.code === prediction.doubleChanceBest.code;
+                    const best = dc.code === alignedPred.doubleChanceBest.code;
                     return (
                       <div
                         key={dc.code}
@@ -860,7 +865,7 @@ export function MatchDetailPanel({
               <div className="pt-4 border-t border-[#263354] flex items-center justify-between text-[13.5px]">
                 <span className="font-bold text-white">Draw No Bet</span>
                 <span className="font-mono-num text-[#CBD5E1]">
-                  {hAbbr} <strong className="text-[#34D399]">{prediction.probHomeDnb}%</strong> · {aAbbr} <strong className="text-[#22D3EE]">{prediction.probAwayDnb}%</strong>
+                  {hAbbr} <strong className="text-[#34D399]">{alignedPred.probHomeDnb}%</strong> · {aAbbr} <strong className="text-[#22D3EE]">{alignedPred.probAwayDnb}%</strong>
                 </span>
               </div>
             </div>
@@ -869,12 +874,12 @@ export function MatchDetailPanel({
               <div className="text-[14.5px] font-bold text-white mb-3">Goals Over / Under</div>
               <div className="grid grid-cols-3 gap-2.5 text-center text-[13px] font-mono-num">
                 {[
-                  { label: '1H O0.5', val: prediction.prob1HOver05 },
-                  { label: '1H O1.5', val: prediction.prob1HOver15 },
-                  { label: 'FT O1.5', val: prediction.probOver15 },
-                  { label: 'FT O2.5', val: prediction.probOver25 },
-                  { label: 'FT U2.5', val: Math.max(0, 100 - prediction.probOver25) },
-                  { label: 'FT O3.5', val: prediction.probOver35 },
+                  { label: '1H O0.5', val: alignedPred.prob1HOver05 },
+                  { label: '1H O1.5', val: alignedPred.prob1HOver15 },
+                  { label: 'FT O1.5', val: alignedPred.probOver15 },
+                  { label: 'FT O2.5', val: alignedPred.probOver25 },
+                  { label: 'FT U2.5', val: Math.max(0, 100 - alignedPred.probOver25) },
+                  { label: 'FT O3.5', val: alignedPred.probOver35 },
                 ].map((g) => {
                   const tone =
                     g.val >= 70
