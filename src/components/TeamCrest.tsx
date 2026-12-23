@@ -1,4 +1,14 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
+import {
+  getAlternateCdnUrl,
+  getCachedClientLogo,
+  markLogoProxyUnavailable,
+  resolveClientTeamLogo,
+  shouldUseLogoProxy,
+  subscribeLogoProxyUnavailable,
+  toLogoProxyUrl,
+  upgradeToHttpsUrl,
+} from '../lib/logoResolver';
 
 interface TeamCrestProps {
   src: string;
@@ -16,100 +26,39 @@ const SIZE_CLASSES: Record<NonNullable<TeamCrestProps['size']>, string> = {
   xl: 'w-14 h-14 sm:w-16 sm:h-16 text-base',
 };
 
-type Stage = 'proxy' | 'direct' | 'resolved_proxy' | 'resolved_direct' | 'failed';
+const SIZE_PX: Record<NonNullable<TeamCrestProps['size']>, number> = {
+  xs: 16,
+  sm: 20,
+  md: 28,
+  lg: 48,
+  xl: 64,
+};
 
-interface CachedLogoEntry {
-  url: string;
-  expiresAt: number;
-}
+type Stage =
+  | 'proxy'
+  | 'direct'
+  | 'alt_cdn'
+  | 'resolved_proxy'
+  | 'resolved_direct'
+  | 'resolved_alt'
+  | 'failed';
 
-const clientLogoLookupCache = new Map<string, CachedLogoEntry>();
-const clientLogoInFlight = new Map<string, Promise<string>>();
-
-function upgradeToHttps(raw: string): string {
-  const trimmed = (raw || '').trim();
-  if (!trimmed) return '';
-  if (trimmed.startsWith('http://')) {
-    return `https://${trimmed.slice(7)}`;
+function getInitialStage(url: string, resolved: boolean): Stage {
+  if (!url) return 'failed';
+  if (shouldUseLogoProxy()) {
+    return resolved ? 'resolved_proxy' : 'proxy';
   }
-  return trimmed;
-}
-
-function isProxyEligible(url: string): boolean {
-  return url.startsWith('https://') || url.startsWith('http://');
-}
-
-function toProxyUrl(url: string): string {
-  return `/api/logo-proxy?url=${encodeURIComponent(upgradeToHttps(url))}`;
-}
-
-function getCachedLogo(name: string): CachedLogoEntry | null {
-  const key = (name || '').trim().toLowerCase();
-  if (!key) return null;
-  const entry = clientLogoLookupCache.get(key);
-  if (!entry) return null;
-  if (entry.expiresAt <= Date.now()) {
-    clientLogoLookupCache.delete(key);
-    return null;
-  }
-  return entry;
-}
-
-async function lookupTeamLogo(name: string): Promise<string> {
-  const key = (name || '').trim().toLowerCase();
-  if (!key || key === 'tbd' || key.length < 2) return '';
-  const cached = getCachedLogo(key);
-  if (cached) return cached.url;
-  const pending = clientLogoInFlight.get(key);
-  if (pending) return pending;
-
-  const job = fetch(`/api/team-logo?name=${encodeURIComponent(name)}`, { cache: 'default' })
-    .then(async (r) => {
-      if (!r.ok) return { ok: false, logo: '' };
-      const text = await r.text();
-      try {
-        const j = JSON.parse(text) as { logo?: string };
-        return { ok: true, logo: upgradeToHttps(typeof j?.logo === 'string' ? j.logo : '') };
-      } catch {
-        return { ok: false, logo: '' };
-      }
-    })
-    .then(({ ok, logo }) => {
-      if (logo) {
-        clientLogoLookupCache.set(key, { url: logo, expiresAt: Date.now() + 24 * 60 * 60_000 });
-      } else if (ok) {
-        // Short negative cache so temporary rate limits heal automatically
-        clientLogoLookupCache.set(key, { url: '', expiresAt: Date.now() + 60_000 });
-      } else {
-        // Do not poison cache on network errors or non-JSON responses
-        clientLogoLookupCache.set(key, { url: '', expiresAt: Date.now() + 15_000 });
-      }
-      return logo;
-    })
-    .catch(() => {
-      // Very brief cooldown only; allow retry shortly
-      clientLogoLookupCache.set(key, { url: '', expiresAt: Date.now() + 15_000 });
-      return '';
-    })
-    .finally(() => {
-      clientLogoInFlight.delete(key);
-    });
-
-  clientLogoInFlight.set(key, job);
-  return job;
+  return resolved ? 'resolved_direct' : 'direct';
 }
 
 export function TeamCrest({ src, name, abbreviation, color = '#2563EB', size = 'md' }: TeamCrestProps) {
-  const safeSrc = upgradeToHttps(src);
+  const safeSrc = upgradeToHttpsUrl(src);
 
-  // Proxy-first strategy: loads logos from the app's own HTTPS origin so carrier DNS,
-  // Private DNS, ad-blockers, hotlink blocks, and regional CDN filtering cannot hide
-  // team crests on a friend's phone. Falls back to direct CDN if proxy is unreachable.
+  // On standard web browsers, proxy-first prevents adblock/hotlink failures.
+  // On phone APKs / local WebViews (or once proxy fails), bypasses /api/logo-proxy immediately
+  // and loads HTTPS direct -> CDN combiner -> direct TheSportsDB/ESPN badge lookup.
   const [resolvedUrl, setResolvedUrl] = useState<string>('');
-  const [stage, setStage] = useState<Stage>(() => {
-    if (!safeSrc) return 'failed';
-    return isProxyEligible(safeSrc) ? 'proxy' : 'direct';
-  });
+  const [stage, setStage] = useState<Stage>(() => getInitialStage(safeSrc, false));
   const loadedRef = useRef(false);
 
   useEffect(() => {
@@ -118,27 +67,27 @@ export function TeamCrest({ src, name, abbreviation, color = '#2563EB', size = '
 
     if (safeSrc) {
       setResolvedUrl('');
-      setStage(isProxyEligible(safeSrc) ? 'proxy' : 'direct');
+      setStage(getInitialStage(safeSrc, false));
       return () => {
         active = false;
       };
     }
 
-    const cached = getCachedLogo(name);
-    if (cached && cached.url) {
+    const cached = getCachedClientLogo(name);
+    if (cached.hit && cached.url) {
       setResolvedUrl(cached.url);
-      setStage(isProxyEligible(cached.url) ? 'resolved_proxy' : 'resolved_direct');
+      setStage(getInitialStage(cached.url, true));
       return () => {
         active = false;
       };
     }
 
     setStage('failed');
-    if (!cached) {
-      lookupTeamLogo(name).then((found) => {
+    if (!cached.hit) {
+      resolveClientTeamLogo(name).then((found) => {
         if (!active || !found) return;
         setResolvedUrl(found);
-        setStage(isProxyEligible(found) ? 'resolved_proxy' : 'resolved_direct');
+        setStage(getInitialStage(found, true));
       });
     }
 
@@ -149,22 +98,29 @@ export function TeamCrest({ src, name, abbreviation, color = '#2563EB', size = '
 
   const advanceStage = useCallback(() => {
     if (stage === 'proxy' && safeSrc) {
+      markLogoProxyUnavailable();
       setStage('direct');
       return;
     }
-    if (stage === 'direct') {
-      const cached = getCachedLogo(name);
-      if (cached && cached.url && cached.url !== safeSrc) {
-        setResolvedUrl(cached.url);
-        setStage(isProxyEligible(cached.url) ? 'resolved_proxy' : 'resolved_direct');
+
+    if (stage === 'direct' && safeSrc) {
+      const alt = getAlternateCdnUrl(safeSrc);
+      if (alt && alt !== safeSrc) {
+        setStage('alt_cdn');
         return;
       }
-      if (!cached) {
+      const cached = getCachedClientLogo(name);
+      if (cached.hit && cached.url && cached.url !== safeSrc) {
+        setResolvedUrl(cached.url);
+        setStage(getInitialStage(cached.url, true));
+        return;
+      }
+      if (!cached.hit) {
         setStage('failed');
-        lookupTeamLogo(name).then((found) => {
+        resolveClientTeamLogo(name).then((found) => {
           if (found && found !== safeSrc) {
             setResolvedUrl(found);
-            setStage(isProxyEligible(found) ? 'resolved_proxy' : 'resolved_direct');
+            setStage(getInitialStage(found, true));
           }
         });
         return;
@@ -172,29 +128,81 @@ export function TeamCrest({ src, name, abbreviation, color = '#2563EB', size = '
       setStage('failed');
       return;
     }
+
+    if (stage === 'alt_cdn') {
+      const cached = getCachedClientLogo(name);
+      if (cached.hit && cached.url && cached.url !== safeSrc) {
+        setResolvedUrl(cached.url);
+        setStage(getInitialStage(cached.url, true));
+        return;
+      }
+      if (!cached.hit) {
+        setStage('failed');
+        resolveClientTeamLogo(name).then((found) => {
+          if (found && found !== safeSrc) {
+            setResolvedUrl(found);
+            setStage(getInitialStage(found, true));
+          }
+        });
+        return;
+      }
+      setStage('failed');
+      return;
+    }
+
     if (stage === 'resolved_proxy' && resolvedUrl) {
+      markLogoProxyUnavailable();
       setStage('resolved_direct');
       return;
     }
+
+    if (stage === 'resolved_direct' && resolvedUrl) {
+      const alt = getAlternateCdnUrl(resolvedUrl);
+      if (alt && alt !== resolvedUrl) {
+        setStage('resolved_alt');
+        return;
+      }
+      setStage('failed');
+      return;
+    }
+
     setStage('failed');
   }, [stage, safeSrc, name, resolvedUrl]);
 
-  // If a phone's network stalls on an image host without firing onError, advance automatically
+  // If a phone's WebView stalls on an image host without firing onError, advance automatically.
+  // Also immediately escape 'proxy' stage for all mounted crests the instant any crest detects proxy failure.
   useEffect(() => {
     if (stage === 'failed' || loadedRef.current) return;
+    const unsubscribe =
+      stage === 'proxy' || stage === 'resolved_proxy'
+        ? subscribeLogoProxyUnavailable(() => {
+            if (!loadedRef.current) {
+              setStage((prev) => {
+                if (prev === 'proxy' && safeSrc) return 'direct';
+                if (prev === 'resolved_proxy' && resolvedUrl) return 'resolved_direct';
+                return prev;
+              });
+            }
+          })
+        : () => {};
     const timer = window.setTimeout(() => {
       if (!loadedRef.current) {
         advanceStage();
       }
-    }, 8000);
-    return () => window.clearTimeout(timer);
+    }, 3500);
+    return () => {
+      unsubscribe();
+      window.clearTimeout(timer);
+    };
   }, [stage, safeSrc, resolvedUrl, advanceStage]);
 
   let displaySrc = '';
-  if (stage === 'proxy' && safeSrc) displaySrc = toProxyUrl(safeSrc);
+  if (stage === 'proxy' && safeSrc) displaySrc = toLogoProxyUrl(safeSrc);
   else if (stage === 'direct' && safeSrc) displaySrc = safeSrc;
-  else if (stage === 'resolved_proxy' && resolvedUrl) displaySrc = toProxyUrl(resolvedUrl);
+  else if (stage === 'alt_cdn' && safeSrc) displaySrc = getAlternateCdnUrl(safeSrc);
+  else if (stage === 'resolved_proxy' && resolvedUrl) displaySrc = toLogoProxyUrl(resolvedUrl);
   else if (stage === 'resolved_direct' && resolvedUrl) displaySrc = resolvedUrl;
+  else if (stage === 'resolved_alt' && resolvedUrl) displaySrc = getAlternateCdnUrl(resolvedUrl);
 
   if (!displaySrc || stage === 'failed') {
     const label = (abbreviation || name || 'FC').slice(0, size === 'lg' || size === 'xl' ? 3 : 2).toUpperCase();
@@ -209,16 +217,20 @@ export function TeamCrest({ src, name, abbreviation, color = '#2563EB', size = '
     );
   }
 
+  const px = SIZE_PX[size];
+
   return (
     <img
       src={displaySrc}
       alt={name}
+      width={px}
+      height={px}
       referrerPolicy="no-referrer"
       onLoad={() => {
         loadedRef.current = true;
       }}
       onError={advanceStage}
-      className={`${SIZE_CLASSES[size]} object-contain shrink-0 select-none`}
+      className={`${SIZE_CLASSES[size]} block object-contain shrink-0 select-none`}
       loading="eager"
       decoding="async"
     />

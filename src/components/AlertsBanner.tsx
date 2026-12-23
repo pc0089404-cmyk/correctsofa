@@ -1,6 +1,14 @@
 import { Bell, Clock, Flag, Play, ShieldAlert, Target, Volume2, X } from 'lucide-react';
 import { MatchAlertEvent, MatchAlertType } from '../lib/notifications';
 
+import {
+  getAlternateCdnUrl,
+  markLogoProxyUnavailable,
+  shouldUseLogoProxy,
+  toLogoProxyUrl,
+  upgradeToHttpsUrl,
+} from '../lib/logoResolver';
+
 interface AlertsBannerProps {
   alert: MatchAlertEvent | null;
   onDismiss: () => void;
@@ -62,6 +70,12 @@ export function AlertsBanner({ alert, onDismiss, onOpenMatch }: AlertsBannerProp
   if (!alert) return null;
   const style = ALERT_STYLES[alert.type];
   const Icon = style.Icon;
+  const directLogo = alert.teamLogo ? upgradeToHttpsUrl(alert.teamLogo) : '';
+  const initialLogoSrc = directLogo
+    ? shouldUseLogoProxy()
+      ? toLogoProxyUrl(directLogo)
+      : directLogo
+    : '';
 
   return (
     <div className="fixed top-4 left-1/2 -translate-x-1/2 z-[100] w-[calc(100%-32px)] max-w-[430px]">
@@ -74,21 +88,32 @@ export function AlertsBanner({ alert, onDismiss, onOpenMatch }: AlertsBannerProp
         }}
         className={`flex items-center gap-3.5 px-4 py-3.5 rounded-2xl bg-white/95 dark:bg-[#181A1F]/95 backdrop-blur-xl border ${style.accent} shadow-[0_14px_36px_rgba(37,99,235,0.22)] dark:shadow-[0_16px_44px_rgba(0,0,0,0.7)] cursor-pointer`}
       >
-        {alert.teamLogo ? (
+        {initialLogoSrc ? (
           <img
-            src={`/api/logo-proxy?url=${encodeURIComponent(alert.teamLogo.replace(/^http:\/\//i, 'https://'))}`}
+            src={initialLogoSrc}
             alt={alert.teamName || ''}
+            width={40}
+            height={40}
             referrerPolicy="no-referrer"
             onError={(e) => {
               const el = e.currentTarget;
-              if (!el.dataset.directTried && alert.teamLogo) {
+              if (!el.dataset.directTried && directLogo && el.src !== directLogo) {
+                markLogoProxyUnavailable();
                 el.dataset.directTried = '1';
-                el.src = alert.teamLogo.replace(/^http:\/\//i, 'https://');
+                el.src = directLogo;
+              } else if (!el.dataset.altTried && directLogo) {
+                const alt = getAlternateCdnUrl(directLogo);
+                el.dataset.altTried = '1';
+                if (alt && alt !== el.src) {
+                  el.src = alt;
+                } else {
+                  el.style.display = 'none';
+                }
               } else {
                 el.style.display = 'none';
               }
             }}
-            className="w-10 h-10 rounded-full object-contain bg-blue-50 dark:bg-white/10 p-1.5 shrink-0"
+            className="w-10 h-10 block rounded-full object-contain bg-blue-50 dark:bg-white/10 p-1.5 shrink-0"
           />
         ) : (
           <div className="w-10 h-10 rounded-full bg-blue-50 dark:bg-white/10 flex items-center justify-center shrink-0 text-blue-700 dark:text-white">

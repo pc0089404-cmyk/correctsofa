@@ -11,6 +11,7 @@ import {
 } from '../types';
 import { computeMatchPrediction } from './predictions';
 import { safeFetchJson, simpleCorsJsonGet } from './localAuth';
+import { getCachedClientLogo, resolveClientTeamLogo } from './logoResolver';
 
 const ESPN_LEAGUE_NAME_MAP: Record<string, { slug: string; name: string; country: string }> = {
   '23': { slug: 'eng.1', name: 'Premier League', country: 'England' },
@@ -169,10 +170,12 @@ function normalizeEspnEventClient(event: Record<string, any>, fallbackLeague?: {
   const mapTeam = (c: Record<string, any>) => {
     const tid = String(c?.team?.id || '');
     const flags = parseVarAndCorrection(tid);
+    const logosArr: Array<Record<string, any>> = Array.isArray(c?.team?.logos) ? c.team.logos : [];
     const logoUrl =
       parseSafeLogo(c?.team?.logo) ||
       parseSafeLogo(c?.team?.logos?.[0]?.href) ||
-      parseSafeLogo(c?.team?.logos?.[1]?.href);
+      parseSafeLogo(c?.team?.logos?.[1]?.href) ||
+      parseSafeLogo(logosArr.find((l) => typeof l?.href === 'string' && l.href)?.href);
     return {
       id: tid,
       name: String(c?.team?.displayName || c?.team?.name || 'TBD'),
@@ -240,6 +243,41 @@ function safeNormalizeEvents(
     }
   }
   return out;
+}
+
+async function enrichMissingMatchLogos(list: MatchItem[]): Promise<MatchItem[]> {
+  if (!list.length) return list;
+  const missingNames = new Set<string>();
+  for (const m of list) {
+    if (!m.home.logo && m.home.name) {
+      const cached = getCachedClientLogo(m.home.name);
+      if (cached.hit && cached.url) m.home.logo = cached.url;
+      else if (!cached.hit && missingNames.size < 12) missingNames.add(m.home.name);
+    }
+    if (!m.away.logo && m.away.name) {
+      const cached = getCachedClientLogo(m.away.name);
+      if (cached.hit && cached.url) m.away.logo = cached.url;
+      else if (!cached.hit && missingNames.size < 12) missingNames.add(m.away.name);
+    }
+  }
+
+  if (missingNames.size > 0) {
+    const names = Array.from(missingNames);
+    const task = Promise.allSettled(names.map((nm) => resolveClientTeamLogo(nm)));
+    await Promise.race([task, new Promise((r) => window.setTimeout(r, 1500))]);
+    for (const m of list) {
+      if (!m.home.logo && m.home.name) {
+        const c = getCachedClientLogo(m.home.name);
+        if (c.url) m.home.logo = c.url;
+      }
+      if (!m.away.logo && m.away.name) {
+        const c = getCachedClientLogo(m.away.name);
+        if (c.url) m.away.logo = c.url;
+      }
+    }
+  }
+
+  return list;
 }
 
 function compactToIsoDate(compact: string): string {
@@ -390,7 +428,7 @@ export async function fetchMatchesWithFallback(dateCompact: string): Promise<{ m
         await Promise.race([reconcileTask, new Promise((r) => window.setTimeout(r, 1400))]);
       }
 
-      return { matches: sortMatchesList(normalized) };
+      return { matches: await enrichMissingMatchLogos(sortMatchesList(normalized)) };
     }
   }
 
@@ -429,7 +467,7 @@ export async function fetchMatchesWithFallback(dateCompact: string): Promise<{ m
       }
     }
     if (anySucceeded && merged.length > 0) {
-      return { matches: sortMatchesList(merged) };
+      return { matches: await enrichMissingMatchLogos(sortMatchesList(merged)) };
     }
   } catch {
     // ignore
@@ -446,7 +484,7 @@ export async function fetchMatchesWithFallback(dateCompact: string): Promise<{ m
         .map(normalizeSportsDbEvent)
         .filter((x): x is MatchItem => Boolean(x));
       if (list.length > 0 || tsdb.data.events === null || Array.isArray(tsdb.data.events)) {
-        return { matches: sortMatchesList(list) };
+        return { matches: await enrichMissingMatchLogos(sortMatchesList(list)) };
       }
     }
   } catch {
