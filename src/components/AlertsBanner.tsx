@@ -76,14 +76,14 @@ export function AlertsBanner({ alert, onDismiss, onOpenMatch }: AlertsBannerProp
       >
         {alert.teamLogo ? (
           <img
-            src={alert.teamLogo}
+            src={`/api/logo-proxy?url=${encodeURIComponent(alert.teamLogo.replace(/^http:\/\//i, 'https://'))}`}
             alt={alert.teamName || ''}
             referrerPolicy="no-referrer"
             onError={(e) => {
               const el = e.currentTarget;
-              if (!el.dataset.proxied && alert.teamLogo) {
-                el.dataset.proxied = '1';
-                el.src = `/api/logo-proxy?url=${encodeURIComponent(alert.teamLogo)}`;
+              if (!el.dataset.directTried && alert.teamLogo) {
+                el.dataset.directTried = '1';
+                el.src = alert.teamLogo.replace(/^http:\/\//i, 'https://');
               } else {
                 el.style.display = 'none';
               }

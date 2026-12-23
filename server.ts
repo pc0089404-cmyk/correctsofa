@@ -344,9 +344,15 @@ function parseAmericanOdds(raw: unknown): number | null {
 
 function parseSafeLogoUrl(raw: unknown): string {
   if (typeof raw !== 'string') return '';
+  const trimmed = raw.trim();
+  if (!trimmed) return '';
   try {
-    const parsed = new URL(raw);
-    if (parsed.protocol === 'https:' || parsed.protocol === 'http:') {
+    const parsed = new URL(trimmed);
+    if (parsed.protocol === 'http:') {
+      parsed.protocol = 'https:';
+      return parsed.toString();
+    }
+    if (parsed.protocol === 'https:') {
       return parsed.toString();
     }
   } catch {
@@ -569,14 +575,57 @@ async function startServer() {
   const externalLogoCache = new Map<string, { logo: string; expiresAt: number }>();
   const externalLogoInFlight = new Map<string, Promise<string>>();
   const proxyLogoCache = new Map<string, { buf: Buffer; contentType: string; expiresAt: number }>();
-  const ALLOWED_LOGO_HOSTS = new Set([
-    'a.espncdn.com',
+  const ALLOWED_LOGO_EXACT_HOSTS = new Set([
     'espncdn.com',
-    's.espncdn.com',
-    'r2.thesportsdb.com',
-    'www.thesportsdb.com',
-    'crests.football-data.org',
+    'thesportsdb.com',
+    'football-data.org',
+    'sofascore.com',
+    'sofascore.app',
+    'upload.wikimedia.org',
   ]);
+  const ALLOWED_LOGO_SUFFIXES = [
+    '.espncdn.com',
+    '.thesportsdb.com',
+    '.football-data.org',
+    '.sofascore.com',
+    '.sofascore.app',
+  ];
+
+  function isAllowedLogoHost(hostname: string): boolean {
+    const h = hostname.toLowerCase();
+    if (ALLOWED_LOGO_EXACT_HOSTS.has(h)) return true;
+    return ALLOWED_LOGO_SUFFIXES.some((suffix) => h.endsWith(suffix));
+  }
+
+  function sniffImageContentType(buf: Buffer, urlPath: string): string | null {
+    if (buf.length >= 8 && buf[0] === 0x89 && buf[1] === 0x50 && buf[2] === 0x4e && buf[3] === 0x47) {
+      return 'image/png';
+    }
+    if (buf.length >= 3 && buf[0] === 0xff && buf[1] === 0xd8 && buf[2] === 0xff) {
+      return 'image/jpeg';
+    }
+    if (buf.length >= 6 && buf.subarray(0, 4).toString('ascii') === 'GIF8') {
+      return 'image/gif';
+    }
+    if (
+      buf.length >= 12 &&
+      buf.subarray(0, 4).toString('ascii') === 'RIFF' &&
+      buf.subarray(8, 12).toString('ascii') === 'WEBP'
+    ) {
+      return 'image/webp';
+    }
+    const head = buf.subarray(0, 200).toString('utf8').trimStart().toLowerCase();
+    if (head.startsWith('<svg') || (head.startsWith('<?xml') && head.includes('<svg'))) {
+      return 'image/svg+xml';
+    }
+    const p = urlPath.toLowerCase();
+    if (p.endsWith('.png')) return 'image/png';
+    if (p.endsWith('.jpg') || p.endsWith('.jpeg')) return 'image/jpeg';
+    if (p.endsWith('.webp')) return 'image/webp';
+    if (p.endsWith('.gif')) return 'image/gif';
+    if (p.endsWith('.svg')) return 'image/svg+xml';
+    return null;
+  }
 
   function normalizeClubSearchKey(name: string): string {
     return name
@@ -604,24 +653,54 @@ async function startServer() {
           ].filter((q) => q.length >= 2))
         );
         for (const q of queries) {
-          const r = await fetch(
-            `https://www.thesportsdb.com/api/v1/json/123/searchteams.php?t=${encodeURIComponent(q)}`,
-            { headers: { 'User-Agent': 'CorrectSofa/1.0' }, signal: AbortSignal.timeout(2500) }
-          );
-          if (!r.ok) continue;
-          const j = (await r.json()) as { teams?: Array<Record<string, any>> | null };
-          const teams = Array.isArray(j?.teams) ? j.teams : [];
-          const soccerTeam = teams.find((t) => /soccer|football/i.test(String(t?.strSport || ''))) || teams[0];
-          const badge = parseSafeLogoUrl(soccerTeam?.strBadge || soccerTeam?.strLogo || '');
-          if (badge) {
-            externalLogoCache.set(key, { logo: badge, expiresAt: Date.now() + 24 * 60 * 60_000 });
-            return badge;
+          try {
+            const r = await fetch(
+              `https://www.thesportsdb.com/api/v1/json/123/searchteams.php?t=${encodeURIComponent(q)}`,
+              { headers: { 'User-Agent': 'CorrectSofa/1.0' }, signal: AbortSignal.timeout(3500) }
+            );
+            if (r.ok) {
+              const j = (await r.json()) as { teams?: Array<Record<string, any>> | null };
+              const teams = Array.isArray(j?.teams) ? j.teams : [];
+              const soccerTeam = teams.find((t) => /soccer|football/i.test(String(t?.strSport || ''))) || teams[0];
+              const badge = parseSafeLogoUrl(soccerTeam?.strBadge || soccerTeam?.strLogo || '');
+              if (badge) {
+                externalLogoCache.set(key, { logo: badge, expiresAt: Date.now() + 24 * 60 * 60_000 });
+                return badge;
+              }
+            }
+          } catch {
+            // Try next query or ESPN fallback
           }
         }
-        externalLogoCache.set(key, { logo: '', expiresAt: Date.now() + 6 * 60 * 60_000 });
+        // Fallback: ESPN team search for clubs TheSportsDB misses or rate-limits
+        for (const q of queries.slice(0, 1)) {
+          try {
+            const er = await fetch(
+              `https://site.api.espn.com/apis/common/v3/search?query=${encodeURIComponent(q)}&limit=4&type=team&sport=soccer`,
+              { headers: { 'User-Agent': 'CorrectSofa/1.0' }, signal: AbortSignal.timeout(3500) }
+            );
+            if (er.ok) {
+              const ej = (await er.json()) as { items?: Array<Record<string, any>> };
+              const items = Array.isArray(ej?.items) ? ej.items : [];
+              for (const item of items) {
+                const candidate = parseSafeLogoUrl(
+                  item?.image?.default || item?.logos?.[0]?.href || item?.logo || ''
+                );
+                if (candidate) {
+                  externalLogoCache.set(key, { logo: candidate, expiresAt: Date.now() + 24 * 60 * 60_000 });
+                  return candidate;
+                }
+              }
+            }
+          } catch {
+            // ignore
+          }
+        }
+        // Short negative cache so temporary rate limits heal quickly
+        externalLogoCache.set(key, { logo: '', expiresAt: Date.now() + 90_000 });
         return '';
       } catch {
-        externalLogoCache.set(key, { logo: '', expiresAt: Date.now() + 5 * 60_000 });
+        externalLogoCache.set(key, { logo: '', expiresAt: Date.now() + 20_000 });
         return '';
       } finally {
         externalLogoInFlight.delete(key);
@@ -635,15 +714,22 @@ async function startServer() {
   app.get('/api/team-logo', async (req: Request, res: Response) => {
     const name = typeof req.query.name === 'string' ? req.query.name.trim().slice(0, 80) : '';
     if (!name) {
+      res.setHeader('Cache-Control', 'no-store');
       res.json({ logo: '' });
       return;
     }
     const logo = await resolveExternalTeamLogo(name);
-    res.setHeader('Cache-Control', 'public, max-age=3600');
+    res.setHeader('Cache-Control', logo ? 'public, max-age=3600' : 'no-store');
     res.json({ logo });
   });
 
   app.get('/api/logo-proxy', async (req: Request, res: Response) => {
+    const setImageHeaders = (contentType: string) => {
+      res.setHeader('Content-Type', contentType);
+      res.setHeader('Cache-Control', 'public, max-age=86400');
+      res.setHeader('Cross-Origin-Resource-Policy', 'cross-origin');
+      res.setHeader('Access-Control-Allow-Origin', '*');
+    };
     try {
       const rawUrl = typeof req.query.url === 'string' ? req.query.url.trim() : '';
       if (!rawUrl) {
@@ -657,41 +743,65 @@ async function startServer() {
         res.status(400).end();
         return;
       }
-      if ((parsed.protocol !== 'https:' && parsed.protocol !== 'http:') || !ALLOWED_LOGO_HOSTS.has(parsed.hostname.toLowerCase())) {
+      if ((parsed.protocol !== 'https:' && parsed.protocol !== 'http:') || !isAllowedLogoHost(parsed.hostname)) {
         res.status(403).end();
         return;
+      }
+      if (parsed.protocol === 'http:') {
+        parsed.protocol = 'https:';
       }
       const cacheKey = parsed.toString();
       const cached = proxyLogoCache.get(cacheKey);
       if (cached && cached.expiresAt > Date.now()) {
-        res.setHeader('Content-Type', cached.contentType);
-        res.setHeader('Cache-Control', 'public, max-age=86400');
+        setImageHeaders(cached.contentType);
         res.send(cached.buf);
         return;
       }
-      const upstream = await fetch(cacheKey, {
-        headers: { 'User-Agent': 'Mozilla/5.0', Accept: 'image/*,*/*;q=0.8' },
-        signal: AbortSignal.timeout(4500),
-      });
+
+      const fetchUpstream = (target: string) =>
+        fetch(target, {
+          headers: {
+            'User-Agent': 'Mozilla/5.0 (Linux; Android 14) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/126.0.0.0 Mobile Safari/537.36',
+            Accept: 'image/avif,image/webp,image/apng,image/svg+xml,image/*,*/*;q=0.8',
+          },
+          signal: AbortSignal.timeout(7000),
+        });
+
+      let upstream: globalThis.Response;
+      try {
+        upstream = await fetchUpstream(cacheKey);
+        if (!upstream.ok && upstream.status >= 500) {
+          upstream = await fetchUpstream(cacheKey);
+        }
+      } catch {
+        upstream = await fetchUpstream(cacheKey);
+      }
+
       if (!upstream.ok) {
         res.status(upstream.status).end();
         return;
       }
-      const contentType = upstream.headers.get('content-type') || 'image/png';
-      if (!contentType.toLowerCase().startsWith('image/')) {
+      const buf = Buffer.from(await upstream.arrayBuffer());
+      if (buf.length === 0) {
+        res.status(502).end();
+        return;
+      }
+      const rawType = (upstream.headers.get('content-type') || '').split(';')[0].trim().toLowerCase();
+      const contentType = rawType.startsWith('image/')
+        ? rawType
+        : sniffImageContentType(buf, parsed.pathname);
+      if (!contentType) {
         res.status(415).end();
         return;
       }
-      const buf = Buffer.from(await upstream.arrayBuffer());
-      if (buf.length > 0 && buf.length < 1_500_000) {
-        if (proxyLogoCache.size > 400) {
+      if (buf.length < 1_500_000) {
+        if (proxyLogoCache.size > 600) {
           const oldestKey = proxyLogoCache.keys().next().value;
           if (oldestKey) proxyLogoCache.delete(oldestKey);
         }
         proxyLogoCache.set(cacheKey, { buf, contentType, expiresAt: Date.now() + 24 * 60 * 60_000 });
       }
-      res.setHeader('Content-Type', contentType);
-      res.setHeader('Cache-Control', 'public, max-age=86400');
+      setImageHeaders(contentType);
       res.send(buf);
     } catch {
       res.status(502).end();
@@ -714,6 +824,19 @@ async function startServer() {
 
       const hit = scoreboardCache.get(cacheKey);
       if (hit && Date.now() < hit.expiresAt) {
+        const hitData = hit.data as { matches?: Array<Record<string, any>> } | null;
+        if (hitData && Array.isArray(hitData.matches)) {
+          for (const m of hitData.matches) {
+            if (!m.home?.logo && m.home?.name) {
+              const cachedLogo = externalLogoCache.get(String(m.home.name).trim().toLowerCase())?.logo;
+              if (cachedLogo) m.home.logo = cachedLogo;
+            }
+            if (!m.away?.logo && m.away?.name) {
+              const cachedLogo = externalLogoCache.get(String(m.away.name).trim().toLowerCase())?.logo;
+              if (cachedLogo) m.away.logo = cachedLogo;
+            }
+          }
+        }
         res.json(hit.data);
         return;
       }

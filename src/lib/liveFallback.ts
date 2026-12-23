@@ -32,9 +32,15 @@ const ESPN_LEAGUE_NAME_MAP: Record<string, { slug: string; name: string; country
 
 function parseSafeLogo(raw: unknown): string {
   if (typeof raw !== 'string') return '';
+  const trimmed = raw.trim();
+  if (!trimmed) return '';
   try {
-    const u = new URL(raw);
-    return u.protocol === 'https:' || u.protocol === 'http:' ? u.toString() : '';
+    const u = new URL(trimmed);
+    if (u.protocol === 'http:') {
+      u.protocol = 'https:';
+      return u.toString();
+    }
+    return u.protocol === 'https:' ? u.toString() : '';
   } catch {
     return '';
   }
