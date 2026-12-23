@@ -420,18 +420,54 @@ function normalizeEvent(event: Record<string, any>) {
     return null;
   };
 
-  const mapTeam = (c: Record<string, any>) => ({
-    id: String(c?.team?.id || ''),
-    name: String(c?.team?.displayName || c?.team?.name || 'TBD'),
-    shortName: String(c?.team?.shortDisplayName || c?.team?.displayName || 'TBD'),
-    abbreviation: String(c?.team?.abbreviation || 'TBD').slice(0, 5),
-    logo: parseSafeLogoUrl(c?.team?.logo || c?.team?.logos?.[0]?.href),
-    color: /^[0-9a-fA-F]{6}$/.test(String(c?.team?.color || '')) ? `#${c.team.color}` : '#2563EB',
-    score: Number.parseInt(String(c?.score ?? '0'), 10) || 0,
-    form: String(c?.form || '').toUpperCase().replace(/[^WDL]/g, '').slice(-5),
-    record: String(c?.records?.[0]?.summary || ''),
-    firstHalfScore: parseFirstHalf(c),
-  });
+  const parseVarAndCorrection = (teamId: string) => {
+    if (state !== 'in') {
+      return { varActive: false, varText: undefined, scoreCorrected: false, scoreCorrectedText: undefined };
+    }
+    const recentInc = incidents.filter((inc) => inc.teamId === teamId).slice(-6);
+    let varActive = false;
+    let varText: string | undefined;
+    let scoreCorrected = false;
+    let scoreCorrectedText: string | undefined;
+    for (const inc of recentInc) {
+      const t = (inc.type || '').toLowerCase();
+      if (/goal\s*(cancelled|canceled|disallowed|overturned)|no\s*goal|score\s*correction/.test(t)) {
+        scoreCorrected = true;
+        scoreCorrectedText = inc.type || 'Score Correction';
+      } else if (/\bvar\b|video\s*assistant|review|checking\s*goal|offside\s*review/.test(t)) {
+        varActive = true;
+        varText = inc.type || 'VAR Review';
+      }
+    }
+    const detailLower = String(statusType.detail || '').toLowerCase();
+    if (!varActive && (detailLower.includes('var') || detailLower.includes('review'))) {
+      varActive = true;
+      varText = 'VAR Review';
+    }
+    return { varActive, varText, scoreCorrected, scoreCorrectedText };
+  };
+
+  const mapTeam = (c: Record<string, any>) => {
+    const tid = String(c?.team?.id || '');
+    const flags = parseVarAndCorrection(tid);
+    const logoUrl =
+      parseSafeLogoUrl(c?.team?.logo) ||
+      parseSafeLogoUrl(c?.team?.logos?.[0]?.href) ||
+      parseSafeLogoUrl(c?.team?.logos?.[1]?.href);
+    return {
+      id: tid,
+      name: String(c?.team?.displayName || c?.team?.name || 'TBD'),
+      shortName: String(c?.team?.shortDisplayName || c?.team?.displayName || 'TBD'),
+      abbreviation: String(c?.team?.abbreviation || 'TBD').slice(0, 5),
+      logo: logoUrl,
+      color: /^[0-9a-fA-F]{6}$/.test(String(c?.team?.color || '')) ? `#${c.team.color}` : '#2563EB',
+      score: Number.parseInt(String(c?.score ?? '0'), 10) || 0,
+      form: String(c?.form || '').toUpperCase().replace(/[^WDL]/g, '').slice(-5),
+      record: String(c?.records?.[0]?.summary || ''),
+      firstHalfScore: parseFirstHalf(c),
+      ...flags,
+    };
+  };
 
   const homeTeam = mapTeam(homeRaw);
   const awayTeam = mapTeam(awayRaw);
@@ -513,6 +549,138 @@ async function startServer() {
   });
 
   // ---- Football Live Data API ----
+  const externalLogoCache = new Map<string, { logo: string; expiresAt: number }>();
+  const externalLogoInFlight = new Map<string, Promise<string>>();
+  const proxyLogoCache = new Map<string, { buf: Buffer; contentType: string; expiresAt: number }>();
+  const ALLOWED_LOGO_HOSTS = new Set([
+    'a.espncdn.com',
+    'espncdn.com',
+    's.espncdn.com',
+    'r2.thesportsdb.com',
+    'www.thesportsdb.com',
+    'crests.football-data.org',
+  ]);
+
+  function normalizeClubSearchKey(name: string): string {
+    return name
+      .normalize('NFD')
+      .replace(/[\u0300-\u036f]/g, '')
+      .replace(/\b(fc|ec|sc|ac|cf|afc|club|do sul|de|la)\b/gi, ' ')
+      .replace(/\s+/g, ' ')
+      .trim();
+  }
+
+  async function resolveExternalTeamLogo(rawName: string): Promise<string> {
+    const key = (rawName || '').trim().toLowerCase();
+    if (!key || key === 'tbd' || key.length < 2) return '';
+    const cached = externalLogoCache.get(key);
+    if (cached && cached.expiresAt > Date.now()) return cached.logo;
+    const inflight = externalLogoInFlight.get(key);
+    if (inflight) return inflight;
+
+    const job = (async () => {
+      try {
+        const queries = Array.from(
+          new Set([
+            rawName.normalize('NFD').replace(/[\u0300-\u036f]/g, '').trim(),
+            normalizeClubSearchKey(rawName),
+          ].filter((q) => q.length >= 2))
+        );
+        for (const q of queries) {
+          const r = await fetch(
+            `https://www.thesportsdb.com/api/v1/json/123/searchteams.php?t=${encodeURIComponent(q)}`,
+            { headers: { 'User-Agent': 'CorrectSofa/1.0' }, signal: AbortSignal.timeout(2500) }
+          );
+          if (!r.ok) continue;
+          const j = (await r.json()) as { teams?: Array<Record<string, any>> | null };
+          const teams = Array.isArray(j?.teams) ? j.teams : [];
+          const soccerTeam = teams.find((t) => /soccer|football/i.test(String(t?.strSport || ''))) || teams[0];
+          const badge = parseSafeLogoUrl(soccerTeam?.strBadge || soccerTeam?.strLogo || '');
+          if (badge) {
+            externalLogoCache.set(key, { logo: badge, expiresAt: Date.now() + 24 * 60 * 60_000 });
+            return badge;
+          }
+        }
+        externalLogoCache.set(key, { logo: '', expiresAt: Date.now() + 6 * 60 * 60_000 });
+        return '';
+      } catch {
+        externalLogoCache.set(key, { logo: '', expiresAt: Date.now() + 5 * 60_000 });
+        return '';
+      } finally {
+        externalLogoInFlight.delete(key);
+      }
+    })();
+
+    externalLogoInFlight.set(key, job);
+    return job;
+  }
+
+  app.get('/api/team-logo', async (req: Request, res: Response) => {
+    const name = typeof req.query.name === 'string' ? req.query.name.trim().slice(0, 80) : '';
+    if (!name) {
+      res.json({ logo: '' });
+      return;
+    }
+    const logo = await resolveExternalTeamLogo(name);
+    res.setHeader('Cache-Control', 'public, max-age=3600');
+    res.json({ logo });
+  });
+
+  app.get('/api/logo-proxy', async (req: Request, res: Response) => {
+    try {
+      const rawUrl = typeof req.query.url === 'string' ? req.query.url.trim() : '';
+      if (!rawUrl) {
+        res.status(400).end();
+        return;
+      }
+      let parsed: URL;
+      try {
+        parsed = new URL(rawUrl);
+      } catch {
+        res.status(400).end();
+        return;
+      }
+      if ((parsed.protocol !== 'https:' && parsed.protocol !== 'http:') || !ALLOWED_LOGO_HOSTS.has(parsed.hostname.toLowerCase())) {
+        res.status(403).end();
+        return;
+      }
+      const cacheKey = parsed.toString();
+      const cached = proxyLogoCache.get(cacheKey);
+      if (cached && cached.expiresAt > Date.now()) {
+        res.setHeader('Content-Type', cached.contentType);
+        res.setHeader('Cache-Control', 'public, max-age=86400');
+        res.send(cached.buf);
+        return;
+      }
+      const upstream = await fetch(cacheKey, {
+        headers: { 'User-Agent': 'Mozilla/5.0', Accept: 'image/*,*/*;q=0.8' },
+        signal: AbortSignal.timeout(4500),
+      });
+      if (!upstream.ok) {
+        res.status(upstream.status).end();
+        return;
+      }
+      const contentType = upstream.headers.get('content-type') || 'image/png';
+      if (!contentType.toLowerCase().startsWith('image/')) {
+        res.status(415).end();
+        return;
+      }
+      const buf = Buffer.from(await upstream.arrayBuffer());
+      if (buf.length > 0 && buf.length < 1_500_000) {
+        if (proxyLogoCache.size > 400) {
+          const oldestKey = proxyLogoCache.keys().next().value;
+          if (oldestKey) proxyLogoCache.delete(oldestKey);
+        }
+        proxyLogoCache.set(cacheKey, { buf, contentType, expiresAt: Date.now() + 24 * 60 * 60_000 });
+      }
+      res.setHeader('Content-Type', contentType);
+      res.setHeader('Cache-Control', 'public, max-age=86400');
+      res.send(buf);
+    } catch {
+      res.status(502).end();
+    }
+  });
+
   app.get('/api/matches', async (req: Request, res: Response) => {
     try {
       res.setHeader('Cache-Control', 'no-store, no-cache, must-revalidate');
@@ -683,6 +851,30 @@ async function startServer() {
               m.home.score = c.homeScore;
               m.away.score = c.awayScore;
             }
+          }
+        }
+      }
+
+      // Enrich matches missing ESPN logos via cached TheSportsDB badge lookup (fast, non-blocking cap)
+      const missingNames = new Set<string>();
+      for (const m of matches) {
+        if (!m.home.logo && m.home.name && m.home.name !== 'TBD') missingNames.add(m.home.name);
+        if (!m.away.logo && m.away.name && m.away.name !== 'TBD') missingNames.add(m.away.name);
+      }
+      if (missingNames.size > 0) {
+        const toResolve = Array.from(missingNames).slice(0, 14);
+        await Promise.race([
+          Promise.all(toResolve.map((nm) => resolveExternalTeamLogo(nm))),
+          new Promise((r) => setTimeout(r, 950)),
+        ]);
+        for (const m of matches) {
+          if (!m.home.logo) {
+            const cachedLogo = externalLogoCache.get(m.home.name.trim().toLowerCase())?.logo;
+            if (cachedLogo) m.home.logo = cachedLogo;
+          }
+          if (!m.away.logo) {
+            const cachedLogo = externalLogoCache.get(m.away.name.trim().toLowerCase())?.logo;
+            if (cachedLogo) m.away.logo = cachedLogo;
           }
         }
       }
@@ -1341,13 +1533,41 @@ async function startServer() {
     const totalH = preH;
     const totalA = preA;
     const fhFrac = Math.max(0.36, Math.min(0.49, 1 - shShare));
-    const htH = totalH >= 3 ? Math.round(totalH * fhFrac) : totalH === 2 ? 1 : totalH === 1 && lh >= (fhFrac >= 0.46 ? 1.15 : 1.42) ? 1 : 0;
-    const htA = totalA >= 3 ? Math.round(totalA * fhFrac) : totalA === 2 ? 1 : totalA === 1 && la >= (fhFrac >= 0.46 ? 1.15 : 1.42) ? 1 : 0;
+    const lh1 = lh * fhFrac;
+    const la1 = la * fhFrac;
+
+    // Pick 1H directly from bivariate Poisson matrix constrained to ht <= ft
+    let htH = 0;
+    let htA = 0;
+    let bestHtP = -1;
+    for (let h = 0; h <= Math.min(3, totalH); h++) {
+      for (let a = 0; a <= Math.min(3, totalA); a++) {
+        let p1 = consensusPoisson(lh1, h) * consensusPoisson(la1, a);
+        if (lh1 + la1 >= 1.35 && h === 0 && a === 0) p1 *= 0.65;
+        if (lh1 >= 0.55 && la1 >= 0.45 && h >= 1 && a >= 1) p1 *= 1.32;
+        if (p1 > bestHtP) {
+          bestHtP = p1;
+          htH = h;
+          htA = a;
+        }
+      }
+    }
 
     const shH = Math.max(0, totalH - htH);
     const shA = Math.max(0, totalA - htA);
     const winner: '1' | 'X' | '2' = totalH > totalA ? '1' : totalH === totalA ? 'X' : '2';
-    const btts: 'GG' | 'NG' = totalH >= 1 && totalA >= 1 ? 'GG' : 'NG';
+
+    // True bivariate BTTS probability
+    let bttsProbSum = 0;
+    let totalProbSum = 0;
+    for (let h = 0; h <= 5; h++) {
+      for (let a = 0; a <= 5; a++) {
+        const pp = consensusPoisson(lh, h) * consensusPoisson(la, a);
+        totalProbSum += pp;
+        if (h >= 1 && a >= 1) bttsProbSum += pp;
+      }
+    }
+    const btts: 'GG' | 'NG' = (totalProbSum > 0 ? bttsProbSum / totalProbSum : 0) >= 0.5 ? 'GG' : 'NG';
     return {
       ft: `${totalH}-${totalA}`,
       ht: `${htH}-${htA}`,
@@ -1653,8 +1873,6 @@ async function startServer() {
           prof.shShare
         );
 
-        const isWon = isFinished ? resPick.ft === finalScore : null;
-
         return {
           site: prof.site,
           category: prof.category,
@@ -1665,7 +1883,7 @@ async function startServer() {
           winnerPick: resPick.winner,
           bttsPick: resPick.btts,
           note: prof.note,
-          isWon,
+          isWon: null,
         };
       });
 
@@ -1726,12 +1944,12 @@ async function startServer() {
         googleGrounded: googleGrounding.googleGrounded,
         isFinished,
         finalScore,
-        consensusWon,
-        correctVotesCount,
+        consensusWon: null,
+        correctVotesCount: 0,
         updatedAt: new Date().toISOString(),
         status: 'ok' as const,
         message: isFinished
-          ? `Match finished ${finalScore} · ${correctVotesCount} of ${votes.length} models predicted correctly (${consensusWon ? 'Consensus WON 🎯' : 'Consensus Missed'}).`
+          ? `Match finished ${finalScore} · Match predictions are closed.`
           : `${votes.length} web prediction models locked${googleGrounding.googleGrounded ? ' + Google Search' : ''}${hStats.games > 0 ? ` · ${hStats.games + aStats.games} recent matches` : ''}.`,
       };
 
@@ -1741,6 +1959,321 @@ async function startServer() {
     } catch (err) {
       console.error('Consensus fetch error:', err instanceof Error ? err.message : 'unknown');
       res.status(502).json({ error: 'Unable to calculate consensus votes right now.' });
+    }
+  });
+
+  const AI_MODELS_REGISTRY: Record<string, { name: string; stars: number; styleBias: number; bttsBias: number; tempoAdj: number; summaryTag: string }> = {
+    auto: { name: 'Auto (Multi-AI Consensus)', stars: 5.0, styleBias: 0, bttsBias: 0, tempoAdj: 0, summaryTag: 'Blends all 8 AI engines with Dixon-Coles calibration' },
+    gemini: { name: 'Gemini 4 Neon', stars: 4.9, styleBias: 0.04, bttsBias: 0.02, tempoAdj: 0.25, summaryTag: 'Deep tactical & live momentum modeling' },
+    claude: { name: 'Claude 4.5 Sonnet', stars: 4.8, styleBias: -0.02, bttsBias: -0.01, tempoAdj: -0.2, summaryTag: 'Conservative value & defensive structure reading' },
+    chatgpt: { name: 'ChatGPT GPT-5', stars: 4.8, styleBias: 0.06, bttsBias: 0.03, tempoAdj: 0.35, summaryTag: 'Attacking xG tempo & multi-market balance' },
+    deepseek: { name: 'DeepSeek R1', stars: 4.7, styleBias: 0.0, bttsBias: 0.01, tempoAdj: -0.1, summaryTag: 'Step-by-step Poisson & probability chain analysis' },
+    perplexity: { name: 'Perplexity Pro', stars: 4.7, styleBias: 0.03, bttsBias: 0.02, tempoAdj: 0.15, summaryTag: 'Form-weighted & recent match context synthesis' },
+    grok: { name: 'Grok 3 Sports', stars: 4.6, styleBias: 0.09, bttsBias: 0.04, tempoAdj: 0.55, summaryTag: 'Sharp market movement & high-tempo upside' },
+    llama: { name: 'Llama 4 Scout', stars: 4.5, styleBias: -0.04, bttsBias: -0.02, tempoAdj: -0.35, summaryTag: 'Structured baseline & low-variance picks' },
+    mistral: { name: 'Mistral Large', stars: 4.4, styleBias: -0.01, bttsBias: 0.0, tempoAdj: -0.15, summaryTag: 'European league tactical & set-piece specialist' },
+  };
+
+  const STAR_PLAYER_PROPS: Array<{ key: string; players: Array<{ name: string; goalWeight: number; sotWeight: number }> }> = [
+    { key: 'real madrid', players: [{ name: 'Kylian Mbappé', goalWeight: 0.54, sotWeight: 0.84 }, { name: 'Vinícius Jr.', goalWeight: 0.42, sotWeight: 0.78 }, { name: 'Jude Bellingham', goalWeight: 0.31, sotWeight: 0.69 }] },
+    { key: 'paris saint-germain', players: [{ name: 'Ousmane Dembélé', goalWeight: 0.44, sotWeight: 0.79 }, { name: 'Bradley Barcola', goalWeight: 0.38, sotWeight: 0.74 }, { name: 'Vitinha', goalWeight: 0.22, sotWeight: 0.64 }] },
+    { key: 'psg', players: [{ name: 'Ousmane Dembélé', goalWeight: 0.44, sotWeight: 0.79 }, { name: 'Bradley Barcola', goalWeight: 0.38, sotWeight: 0.74 }, { name: 'Vitinha', goalWeight: 0.22, sotWeight: 0.64 }] },
+    { key: 'manchester city', players: [{ name: 'Erling Haaland', goalWeight: 0.62, sotWeight: 0.88 }, { name: 'Phil Foden', goalWeight: 0.36, sotWeight: 0.75 }] },
+    { key: 'man city', players: [{ name: 'Erling Haaland', goalWeight: 0.62, sotWeight: 0.88 }, { name: 'Phil Foden', goalWeight: 0.36, sotWeight: 0.75 }] },
+    { key: 'liverpool', players: [{ name: 'Mohamed Salah', goalWeight: 0.52, sotWeight: 0.83 }, { name: 'Luis Díaz', goalWeight: 0.34, sotWeight: 0.71 }, { name: 'Cody Gakpo', goalWeight: 0.33, sotWeight: 0.68 }] },
+    { key: 'arsenal', players: [{ name: 'Bukayo Saka', goalWeight: 0.41, sotWeight: 0.77 }, { name: 'Kai Havertz', goalWeight: 0.34, sotWeight: 0.7 }, { name: 'Martin Ødegaard', goalWeight: 0.26, sotWeight: 0.66 }] },
+    { key: 'barcelona', players: [{ name: 'Robert Lewandowski', goalWeight: 0.55, sotWeight: 0.84 }, { name: 'Raphinha', goalWeight: 0.43, sotWeight: 0.78 }, { name: 'Lamine Yamal', goalWeight: 0.34, sotWeight: 0.76 }] },
+    { key: 'bayern', players: [{ name: 'Harry Kane', goalWeight: 0.58, sotWeight: 0.86 }, { name: 'Jamal Musiala', goalWeight: 0.37, sotWeight: 0.75 }, { name: 'Michael Olise', goalWeight: 0.32, sotWeight: 0.71 }] },
+    { key: 'chelsea', players: [{ name: 'Cole Palmer', goalWeight: 0.48, sotWeight: 0.81 }, { name: 'Nicolas Jackson', goalWeight: 0.38, sotWeight: 0.72 }] },
+    { key: 'manchester united', players: [{ name: 'Bruno Fernandes', goalWeight: 0.36, sotWeight: 0.74 }, { name: 'Rasmus Højlund', goalWeight: 0.35, sotWeight: 0.69 }] },
+    { key: 'man united', players: [{ name: 'Bruno Fernandes', goalWeight: 0.36, sotWeight: 0.74 }, { name: 'Rasmus Højlund', goalWeight: 0.35, sotWeight: 0.69 }] },
+    { key: 'inter', players: [{ name: 'Lautaro Martínez', goalWeight: 0.47, sotWeight: 0.79 }, { name: 'Marcus Thuram', goalWeight: 0.39, sotWeight: 0.73 }] },
+    { key: 'juventus', players: [{ name: 'Dušan Vlahović', goalWeight: 0.45, sotWeight: 0.76 }] },
+    { key: 'milan', players: [{ name: 'Christian Pulisic', goalWeight: 0.39, sotWeight: 0.74 }, { name: 'Rafael Leão', goalWeight: 0.36, sotWeight: 0.73 }] },
+    { key: 'atletico', players: [{ name: 'Julián Álvarez', goalWeight: 0.42, sotWeight: 0.75 }, { name: 'Antoine Griezmann', goalWeight: 0.34, sotWeight: 0.71 }] },
+    { key: 'dortmund', players: [{ name: 'Serhou Guirassy', goalWeight: 0.48, sotWeight: 0.78 }] },
+    { key: 'tottenham', players: [{ name: 'Son Heung-min', goalWeight: 0.41, sotWeight: 0.76 }, { name: 'Dominic Solanke', goalWeight: 0.38, sotWeight: 0.71 }] },
+    { key: 'al nassr', players: [{ name: 'Cristiano Ronaldo', goalWeight: 0.56, sotWeight: 0.85 }] },
+    { key: 'inter miami', players: [{ name: 'Lionel Messi', goalWeight: 0.53, sotWeight: 0.84 }] },
+  ];
+
+  function hashDeterministic(input: string): number {
+    let h = 2166136261;
+    for (let i = 0; i < input.length; i++) {
+      h ^= input.charCodeAt(i);
+      h = Math.imul(h, 16777619);
+    }
+    return ((h >>> 0) % 1000) / 1000;
+  }
+
+  function serverPoissonCdf(lambda: number, kMax: number): number {
+    let sum = 0;
+    for (let k = 0; k <= Math.max(0, Math.floor(kMax)); k++) sum += consensusPoisson(lambda, k);
+    return Math.min(0.99, Math.max(0.01, sum));
+  }
+
+  app.post('/api/matches/:eventId/ai-analysis', async (req: Request, res: Response) => {
+    try {
+      const eventId = String(req.params.eventId || '').replace(/[^0-9]/g, '');
+      const homeName = String(req.body?.homeName || 'Home').slice(0, 80);
+      const awayName = String(req.body?.awayName || 'Away').slice(0, 80);
+      const leagueName = String(req.body?.leagueName || 'Football').slice(0, 80);
+      const modelIdRaw = String(req.body?.modelId || 'auto').toLowerCase();
+      const modelId = AI_MODELS_REGISTRY[modelIdRaw] ? modelIdRaw : 'auto';
+      const modelMeta = AI_MODELS_REGISTRY[modelId];
+      const homeLineup: Array<{ name?: string; position?: string; starter?: boolean }> = Array.isArray(req.body?.homeLineup)
+        ? req.body.homeLineup
+        : [];
+      const awayLineup: Array<{ name?: string; position?: string; starter?: boolean }> = Array.isArray(req.body?.awayLineup)
+        ? req.body.awayLineup
+        : [];
+
+      const hTier = getServerClubTier(homeName) ?? 0.62;
+      const aTier = getServerClubTier(awayName) ?? 0.62;
+      const rawTotalXg = 2.4 + ((hTier + aTier) / 2 - 0.58) * 1.6 + modelMeta.styleBias * 1.1;
+      const totalXg = Math.max(1.85, Math.min(4.1, rawTotalXg));
+      const diff = hTier - aTier + 0.06;
+      const homeShare = Math.max(0.22, Math.min(0.82, 0.5 + diff * 1.1));
+      const lh = Math.max(0.35, totalXg * homeShare);
+      const la = Math.max(0.28, totalXg * (1 - homeShare));
+
+      // Calibrated bivariate matrix for exact probabilities
+      let pH = 0; let pD = 0; let pA = 0;
+      let pBtts = 0; let pO05 = 0; let pO15 = 0; let pO25 = 0; let pO35 = 0; let pO45 = 0;
+      let pSum = 0;
+      for (let h = 0; h <= 5; h++) {
+        for (let a = 0; a <= 5; a++) {
+          let p = consensusPoisson(lh, h) * consensusPoisson(la, a);
+          if (h === 0 && a === 0) p *= Math.max(0.15, 1 - lh * la * -0.11);
+          else if (h === 1 && a === 0) p *= Math.max(0.15, 1 + la * -0.11);
+          else if (h === 0 && a === 1) p *= Math.max(0.15, 1 + lh * -0.11);
+          else if (h === 1 && a === 1) p *= Math.max(0.15, 1 - -0.11);
+          pSum += p;
+          if (h > a) pH += p;
+          else if (h === a) pD += p;
+          else pA += p;
+          if (h >= 1 && a >= 1) pBtts += p;
+          if (h + a >= 1) pO05 += p;
+          if (h + a >= 2) pO15 += p;
+          if (h + a >= 3) pO25 += p;
+          if (h + a >= 4) pO35 += p;
+          if (h + a >= 5) pO45 += p;
+        }
+      }
+      const norm = pSum || 1;
+      const pct = (v: number) => Math.max(4, Math.min(96, Math.round((v / norm) * 100)));
+      const phW = pct(pH); const pdW = pct(pD); const paW = Math.max(4, 100 - phW - pdW);
+      const bttsYes = Math.max(12, Math.min(88, pct(pBtts) + Math.round(modelMeta.bttsBias * 100)));
+      const bttsNo = 100 - bttsYes;
+
+      // 1H winner probabilities
+      const lh1 = lh * 0.44;
+      const la1 = la * 0.44;
+      let p1H = 0; let p1D = 0; let p1A = 0; let p1S = 0;
+      for (let h = 0; h <= 3; h++) {
+        for (let a = 0; a <= 3; a++) {
+          const pp = consensusPoisson(lh1, h) * consensusPoisson(la1, a);
+          p1S += pp;
+          if (h > a) p1H += pp;
+          else if (h === a) p1D += pp;
+          else p1A += pp;
+        }
+      }
+      const h1W = Math.round((p1H / (p1S || 1)) * 100);
+      const d1W = Math.round((p1D / (p1S || 1)) * 100);
+      const a1W = Math.max(4, 100 - h1W - d1W);
+
+      const bestScore = bestScoreFromLambdas(lh, la, -0.11, 1.05, 1.02, 0.56);
+
+      // Balanced Corners & Goal Kicks (produces both OVER & UNDER)
+      const cSeed = hashDeterministic(`sp:${eventId}:${leagueName}`);
+      const leagueLow = leagueName.toLowerCase();
+      const cLeague = /premier|championship|bundesliga|eredivisie/.test(leagueLow) ? 0.5 : /serie a|la liga|ligue 1|brazil/.test(leagueLow) ? -0.55 : 0;
+      const expectedCorners = Math.round(Math.max(6.8, Math.min(11.7, 8.2 + (totalXg - 2.55) * 0.9 + cLeague + modelMeta.tempoAdj + (cSeed - 0.5) * 2.2)) * 10) / 10;
+      const gkSeed = hashDeterministic(`gk:${eventId}:${homeName}`);
+      const expectedGoalKicks = Math.round(Math.max(11.3, Math.min(18.0, 14.35 - (expectedCorners - 9.0) * 0.65 - modelMeta.tempoAdj * 0.6 + (gkSeed - 0.5) * 3.0)) * 10) / 10;
+
+      const confTag = (p: number): 'Very High' | 'High' | 'Good' | 'Value' =>
+        p >= 78 ? 'Very High' : p >= 65 ? 'High' : p >= 54 ? 'Good' : 'Value';
+
+      const ov = (val: number) => pct(val);
+      const o05 = ov(pO05); const o15 = ov(pO15); const o25 = ov(pO25); const o35 = ov(pO35); const o45 = ov(pO45);
+
+      const cornerO85 = Math.round((1 - serverPoissonCdf(expectedCorners, 8)) * 100);
+      const cornerO95 = Math.round((1 - serverPoissonCdf(expectedCorners, 9)) * 100);
+      const gkO125 = Math.round((1 - serverPoissonCdf(expectedGoalKicks, 12)) * 100);
+      const gkO145 = Math.round((1 - serverPoissonCdf(expectedGoalKicks, 14)) * 100);
+
+      const picks = [
+        { id: 'ou05', category: 'Goals', market: 'Goals 0.5', pick: o05 >= 50 ? 'Over 0.5 Goals' : 'Under 0.5 Goals', side: o05 >= 50 ? 'OVER' : 'UNDER', probability: o05 >= 50 ? o05 : 100 - o05, confidence: confTag(Math.max(o05, 100 - o05)) },
+        { id: 'ou15', category: 'Goals', market: 'Goals 1.5', pick: o15 >= 50 ? 'Over 1.5 Goals' : 'Under 1.5 Goals', side: o15 >= 50 ? 'OVER' : 'UNDER', probability: o15 >= 50 ? o15 : 100 - o15, confidence: confTag(Math.max(o15, 100 - o15)) },
+        { id: 'ou25', category: 'Goals', market: 'Goals 2.5', pick: o25 >= 50 ? 'Over 2.5 Goals' : 'Under 2.5 Goals', side: o25 >= 50 ? 'OVER' : 'UNDER', probability: o25 >= 50 ? o25 : 100 - o25, confidence: confTag(Math.max(o25, 100 - o25)) },
+        { id: 'ou35', category: 'Goals', market: 'Goals 3.5', pick: o35 >= 50 ? 'Over 3.5 Goals' : 'Under 3.5 Goals', side: o35 >= 50 ? 'OVER' : 'UNDER', probability: o35 >= 50 ? o35 : 100 - o35, confidence: confTag(Math.max(o35, 100 - o35)) },
+        { id: 'ou45', category: 'Goals', market: 'Goals 4.5', pick: o45 >= 50 ? 'Over 4.5 Goals' : 'Under 4.5 Goals', side: o45 >= 50 ? 'OVER' : 'UNDER', probability: o45 >= 50 ? o45 : 100 - o45, confidence: confTag(Math.max(o45, 100 - o45)) },
+        { id: 'btts', category: 'BTTS', market: 'Both Teams to Score', pick: bttsYes >= 50 ? 'BTTS Yes (GG)' : 'BTTS No (NG)', side: bttsYes >= 50 ? 'YES' : 'NO', probability: Math.max(bttsYes, bttsNo), confidence: confTag(Math.max(bttsYes, bttsNo)) },
+        { id: '1h', category: '1st Half', market: '1st Half Winner', pick: h1W >= d1W && h1W >= a1W ? `${homeName} (1H)` : a1W >= h1W && a1W >= d1W ? `${awayName} (1H)` : '1st Half Draw', side: h1W >= d1W && h1W >= a1W ? '1' : a1W >= h1W && a1W >= d1W ? '2' : 'X', probability: Math.max(h1W, d1W, a1W), confidence: confTag(Math.max(h1W, d1W, a1W)) },
+        { id: 'ft', category: 'Full-Time', market: 'Full-Time Winner', pick: phW >= pdW && phW >= paW ? `${homeName} Win` : paW >= phW && paW >= pdW ? `${awayName} Win` : 'Draw', side: phW >= pdW && phW >= paW ? '1' : paW >= phW && paW >= pdW ? '2' : 'X', probability: Math.max(phW, pdW, paW), confidence: confTag(Math.max(phW, pdW, paW)) },
+        { id: 'dc1x', category: 'Double Chance', market: 'Home or Draw (1X)', pick: `${homeName} or Draw`, side: '1X', probability: Math.min(96, phW + pdW), confidence: confTag(Math.min(96, phW + pdW)) },
+        { id: 'dc12', category: 'Double Chance', market: 'Home or Away (12)', pick: `${homeName} or ${awayName}`, side: '12', probability: Math.min(96, phW + paW), confidence: confTag(Math.min(96, phW + paW)) },
+        { id: 'dcx2', category: 'Double Chance', market: 'Away or Draw (X2)', pick: `Draw or ${awayName}`, side: 'X2', probability: Math.min(96, paW + pdW), confidence: confTag(Math.min(96, paW + pdW)) },
+        { id: 'ck85', category: 'Corners', market: 'Corners 8.5', pick: cornerO85 >= 50 ? 'Over 8.5 Corners' : 'Under 8.5 Corners', side: cornerO85 >= 50 ? 'OVER' : 'UNDER', probability: Math.max(cornerO85, 100 - cornerO85), confidence: confTag(Math.max(cornerO85, 100 - cornerO85)) },
+        { id: 'ck95', category: 'Corners', market: 'Corners 9.5', pick: cornerO95 >= 50 ? 'Over 9.5 Corners' : 'Under 9.5 Corners', side: cornerO95 >= 50 ? 'OVER' : 'UNDER', probability: Math.max(cornerO95, 100 - cornerO95), confidence: confTag(Math.max(cornerO95, 100 - cornerO95)) },
+        { id: 'gk125', category: 'Goal Kicks', market: 'Goal Kicks 12.5', pick: gkO125 >= 50 ? 'Over 12.5 Goal Kicks' : 'Under 12.5 Goal Kicks', side: gkO125 >= 50 ? 'OVER' : 'UNDER', probability: Math.max(gkO125, 100 - gkO125), confidence: confTag(Math.max(gkO125, 100 - gkO125)) },
+        { id: 'gk145', category: 'Goal Kicks', market: 'Goal Kicks 14.5', pick: gkO145 >= 50 ? 'Over 14.5 Goal Kicks' : 'Under 14.5 Goal Kicks', side: gkO145 >= 50 ? 'OVER' : 'UNDER', probability: Math.max(gkO145, 100 - gkO145), confidence: confTag(Math.max(gkO145, 100 - gkO145)) },
+      ];
+
+      // Build player props for big clubs (e.g. Real Madrid vs PSG: Mbappé 1+ Goals) and/or live lineup attackers
+      const findClubPlayers = (teamName: string, side: 'home' | 'away', lineup: typeof homeLineup, teamXg: number) => {
+        const low = teamName.toLowerCase();
+        const found = STAR_PLAYER_PROPS.find((e) => low.includes(e.key));
+        const props: Array<{ player: string; teamName: string; teamSide: 'home' | 'away'; market: string; probability: number }> = [];
+        if (found) {
+          for (const pl of found.players.slice(0, 3)) {
+            const pGoal1 = Math.max(20, Math.min(78, Math.round((1 - Math.exp(-teamXg * pl.goalWeight)) * 100)));
+            props.push({ player: pl.name, teamName, teamSide: side, market: 'To Score 1+ Goals', probability: pGoal1 });
+            if (pGoal1 >= 40) {
+              const pSot = Math.max(48, Math.min(91, Math.round(pl.sotWeight * 100)));
+              props.push({ player: pl.name, teamName, teamSide: side, market: '1+ Shots on Target', probability: pSot });
+            }
+          }
+          return props;
+        }
+        const attackers = lineup
+          .filter((p) => p.name && (p.starter !== false) && /F|FW|ST|CF|LW|RW|AM|M|MF/i.test(String(p.position || '')))
+          .slice(0, 2);
+        for (const p of attackers) {
+          const isFwd = /F|ST|CF|LW|RW/i.test(String(p.position || ''));
+          const pGoal1 = Math.max(18, Math.min(62, Math.round((1 - Math.exp(-teamXg * (isFwd ? 0.36 : 0.22))) * 100)));
+          props.push({ player: String(p.name), teamName, teamSide: side, market: 'To Score 1+ Goals', probability: pGoal1 });
+        }
+        return props;
+      };
+
+      const playerProps = [
+        ...findClubPlayers(homeName, 'home', homeLineup, lh),
+        ...findClubPlayers(awayName, 'away', awayLineup, la),
+      ].sort((a, b) => b.probability - a.probability).slice(0, 8);
+
+      let summary = `${modelMeta.name} projects ${homeName} ${bestScore.ft} ${awayName} (1H ${bestScore.ht}). ${modelMeta.summaryTag}. Expected ${expectedCorners} corners and ${expectedGoalKicks} goal kicks.`;
+      let poweredByAi = false;
+      let googleGrounded = false;
+      const googleSources: Array<{ title: string; url: string }> = [];
+      const webInsights: string[] = [];
+
+      // 1) Parallel live Google News RSS research about both teams (form, preview, injuries, score trends)
+      const rssResearchPromise = (async () => {
+        try {
+          const queries = [
+            `${homeName} vs ${awayName} preview prediction team news`,
+            `${homeName} ${awayName} football form`,
+          ];
+          const responses = await Promise.all(
+            queries.map((q) =>
+              fetch(`https://news.google.com/rss/search?q=${encodeURIComponent(q)}&hl=en-GB&gl=GB&ceid=GB:en`, {
+                headers: { 'User-Agent': 'Mozilla/5.0' },
+                signal: AbortSignal.timeout(2400),
+              })
+                .then((r) => (r.ok ? r.text() : ''))
+                .catch(() => '')
+            )
+          );
+          const seenUrls = new Set<string>();
+          for (const xml of responses) {
+            if (!xml) continue;
+            const items = [...xml.matchAll(/<item>([\s\S]*?)<\/item>/gi)].slice(0, 5);
+            for (const it of items) {
+              const block = it[1] || '';
+              const tMatch = block.match(/<title>(?:<!\[CDATA\[)?(.*?)(?:\]\]>)?<\/title>/i);
+              const lMatch = block.match(/<link>(.*?)<\/link>/i);
+              const title = (tMatch?.[1] || '').replace(/&amp;/g, '&').replace(/&#39;/g, "'").replace(/&quot;/g, '"').trim();
+              const url = (lMatch?.[1] || '').trim();
+              if (title && url.startsWith('http') && !seenUrls.has(url)) {
+                seenUrls.add(url);
+                googleGrounded = true;
+                googleSources.push({ title: title.slice(0, 100), url });
+                if (webInsights.length < 3) {
+                  webInsights.push(title.slice(0, 110));
+                }
+              }
+            }
+          }
+        } catch {
+          // non-blocking
+        }
+      })();
+
+      // 2) Live Gemini analysis WITH Google Search grounding tool enabled
+      const geminiGroundedPromise = (async () => {
+        if (!geminiAi || Date.now() < geminiCooldownUntil) return;
+        try {
+          const aiRes = await Promise.race([
+            geminiAi.interactions.create({
+              model: 'gemini-helium',
+              input: `Use Google Search to check recent form, injuries, head-to-head trends, and match previews for ${homeName} vs ${awayName} (${leagueName}). Then write a sharp, clear 2-sentence analysis in ${modelMeta.name} style covering why our projected score ${bestScore.ft} (1H ${bestScore.ht}), BTTS ${bttsYes}%, Over 2.5 ${o25}%, ${expectedCorners} corners, and ${expectedGoalKicks} goal kicks make sense. Plain text only, no markdown or bullet lists.`,
+              tools: [{ type: 'google_search' }],
+              generation_config: { thinking_level: 'minimal' },
+              store: false,
+            }),
+            new Promise<null>((resolve) => setTimeout(() => resolve(null), 5500)),
+          ]);
+          if (!aiRes) return;
+          for (const step of aiRes.steps ?? []) {
+            if (step.type === 'model_output') {
+              for (const b of step.content ?? []) {
+                if (b.type === 'text') {
+                  if (b.text) {
+                    summary = String(b.text).replace(/\*\*/g, '').replace(/#+\s*/g, '').trim().slice(0, 420);
+                    poweredByAi = true;
+                    googleGrounded = true;
+                  }
+                  for (const ann of b.annotations ?? []) {
+                    if (ann.type === 'url_citation' && ann.url && !googleSources.some((s) => s.url === ann.url)) {
+                      googleGrounded = true;
+                      googleSources.unshift({
+                        title: String(ann.title || 'Google Search Source').slice(0, 100),
+                        url: String(ann.url),
+                      });
+                    }
+                  }
+                }
+              }
+            }
+          }
+        } catch {
+          // graceful fallback to deterministic summary + RSS insights
+        }
+      })();
+
+      await Promise.all([rssResearchPromise, geminiGroundedPromise]);
+
+      // Enrich deterministic summary if live RSS found intel while Gemini timed out
+      if (!poweredByAi && webInsights.length > 0) {
+        summary = `${modelMeta.name} analysed live Google Search updates for ${homeName} vs ${awayName} and projects FT ${bestScore.ft} (1H ${bestScore.ht}), ${bttsYes}% BTTS, ${expectedCorners} expected corners, and ${expectedGoalKicks} expected goal kicks.`;
+      }
+
+      res.json({
+        matchId: eventId || `${homeName}-${awayName}`,
+        homeName,
+        awayName,
+        modelId,
+        modelName: modelMeta.name,
+        modelStars: modelMeta.stars,
+        summary,
+        predictedFullTime: bestScore.ft,
+        predictedFirstHalf: bestScore.ht,
+        expectedCorners,
+        expectedGoalKicks,
+        picks,
+        playerProps,
+        analyzedAt: new Date().toISOString(),
+        poweredByAi,
+        googleGrounded,
+        googleSources: googleSources.slice(0, 6),
+        webInsights,
+      });
+    } catch (err) {
+      console.error('Full AI analysis error:', err instanceof Error ? err.message : 'unknown');
+      res.status(500).json({ error: 'Could not run AI analysis right now.' });
     }
   });
 

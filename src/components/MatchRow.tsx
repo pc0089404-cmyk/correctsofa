@@ -117,6 +117,16 @@ export const MatchRow = memo(function MatchRow({
           >
             {match.home.shortName}
           </span>
+          {isLive && match.home.varActive && (
+            <span className="shrink-0 inline-flex items-center px-1.5 py-0.5 rounded bg-[#F59E0B]/20 border border-[#F59E0B]/50 text-[#FDB022] text-[10px] font-extrabold uppercase tracking-wider animate-pulse">
+              VAR
+            </span>
+          )}
+          {isLive && match.home.scoreCorrected && (
+            <span className="shrink-0 inline-flex items-center px-1.5 py-0.5 rounded bg-[#F04438]/20 border border-[#F04438]/50 text-[#FF8A80] text-[9.5px] font-extrabold uppercase tracking-wide">
+              Score Correction
+            </span>
+          )}
         </div>
 
         <div className="flex items-center gap-3.5 min-w-0">
@@ -136,6 +146,16 @@ export const MatchRow = memo(function MatchRow({
           >
             {match.away.shortName}
           </span>
+          {isLive && match.away.varActive && (
+            <span className="shrink-0 inline-flex items-center px-1.5 py-0.5 rounded bg-[#F59E0B]/20 border border-[#F59E0B]/50 text-[#FDB022] text-[10px] font-extrabold uppercase tracking-wider animate-pulse">
+              VAR
+            </span>
+          )}
+          {isLive && match.away.scoreCorrected && (
+            <span className="shrink-0 inline-flex items-center px-1.5 py-0.5 rounded bg-[#F04438]/20 border border-[#F04438]/50 text-[#FF8A80] text-[9.5px] font-extrabold uppercase tracking-wide">
+              Score Correction
+            </span>
+          )}
         </div>
       </div>
 

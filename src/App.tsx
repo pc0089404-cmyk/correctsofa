@@ -60,6 +60,7 @@ import { PredictionsHubView } from './components/PredictionsHubView';
 import { TeamProfileView } from './components/TeamProfileView';
 import { TeamCrest } from './components/TeamCrest';
 import { ProfileSettingsView } from './components/ProfileSettingsView';
+import { SearchPageView } from './components/SearchPageView';
 import {
   clearSavedAccessToken,
   hasExceededInactivityWindow,
@@ -141,7 +142,7 @@ function matchesSignature(list: MatchItem[]): string {
   return list
     .map(
       (m) =>
-        `${m.id}:${m.state}:${m.shortDetail}:${m.displayClock}:${m.home.score}-${m.away.score}:${m.incidents.length}`
+        `${m.id}:${m.state}:${m.shortDetail}:${m.displayClock}:${m.home.score}-${m.away.score}:${m.incidents.length}:${m.home.logo ? 1 : 0}${m.away.logo ? 1 : 0}:${m.home.varActive ? 1 : 0}${m.away.varActive ? 1 : 0}:${m.home.scoreCorrected ? 1 : 0}${m.away.scoreCorrected ? 1 : 0}`
     )
     .join('|');
 }
@@ -410,6 +411,8 @@ export default function App() {
   const [filter, setFilter] = useState<MatchFilter>('all');
   const [selectedLeague, setSelectedLeague] = useState<string>('all');
   const [searchQuery, setSearchQuery] = useState('');
+  const [searchPageOpen, setSearchPageOpen] = useState(false);
+  const scoreCorrectionsRef = useRef<Map<string, { homeUntil?: number; awayUntil?: number }>>(new Map());
   const [collapsedLeagues, setCollapsedLeagues] = useState<Set<string>>(new Set());
   const [selectedMatchId, setSelectedMatchId] = useState<string | null>(null);
   const [customSelectedMatch, setCustomSelectedMatch] = useState<MatchItem | null>(null);
@@ -609,7 +612,37 @@ export default function App() {
           if (!quiet && !cached) setError(result.error);
           return;
         }
-        const list = result.matches;
+        const rawList = result.matches;
+
+        // Detect live Score Corrections (score drops during polling -> flag specific team for 4 min + toast)
+        const nowTs = Date.now();
+        const prevMap = new Map(prevMatchesRef.current.map((pm) => [pm.id, pm]));
+        const list = rawList.map((m) => {
+          const prev = prevMap.get(m.id);
+          let entry = scoreCorrectionsRef.current.get(m.id);
+          if (prev && prev.state === 'in' && m.state === 'in') {
+            if (prev.home.score > m.home.score) {
+              entry = { ...(entry || {}), homeUntil: nowTs + 4 * 60_000 };
+              scoreCorrectionsRef.current.set(m.id, entry);
+              showToast(`Score Correction: ${m.home.shortName} goal disallowed (${m.home.score}-${m.away.score})`);
+            }
+            if (prev.away.score > m.away.score) {
+              entry = { ...(entry || {}), awayUntil: nowTs + 4 * 60_000 };
+              scoreCorrectionsRef.current.set(m.id, entry);
+              showToast(`Score Correction: ${m.away.shortName} goal disallowed (${m.home.score}-${m.away.score})`);
+            }
+          }
+          const homeCorrected = Boolean(m.home.scoreCorrected || (entry?.homeUntil && entry.homeUntil > nowTs));
+          const awayCorrected = Boolean(m.away.scoreCorrected || (entry?.awayUntil && entry.awayUntil > nowTs));
+          if (homeCorrected !== Boolean(m.home.scoreCorrected) || awayCorrected !== Boolean(m.away.scoreCorrected)) {
+            return {
+              ...m,
+              home: { ...m.home, scoreCorrected: homeCorrected },
+              away: { ...m.away, scoreCorrected: awayCorrected },
+            };
+          }
+          return m;
+        });
 
         // Detect live events (kickoff, goal, penalty, red card, HT, 2H, FT, soon)
         const detected = detectMatchAlerts(prevMatchesRef.current, list, subscribedIdsRef.current);
@@ -688,9 +721,24 @@ export default function App() {
     for (const m of matches) {
       let pred = predictionsCacheRef.current.get(m.id);
       if (!pred) {
-        pred = computeMatchPrediction(m);
-        predictionsCacheRef.current.set(m.id, pred);
+        try {
+          const saved = window.localStorage.getItem(`correctsofa-locked-pred-v2-${m.id}`);
+          if (saved) {
+            pred = JSON.parse(saved) as MatchPrediction;
+          }
+        } catch {
+          // ignore storage errors
+        }
       }
+      if (!pred) {
+        pred = computeMatchPrediction(m);
+        try {
+          window.localStorage.setItem(`correctsofa-locked-pred-v2-${m.id}`, JSON.stringify(pred));
+        } catch {
+          // ignore quota errors
+        }
+      }
+      predictionsCacheRef.current.set(m.id, pred);
       map[m.id] = pred;
     }
     return map;
@@ -702,6 +750,8 @@ export default function App() {
   const filteredMatches = useMemo(() => {
     const q = searchQuery.trim().toLowerCase();
     return matches.filter((m) => {
+      // Hide country/club matches missing either logo on the Home feed; show them ONLY when searching
+      if (!q && filter !== 'pinned' && (!m.home.logo || !m.away.logo)) return false;
       if (filter === 'live' && m.state !== 'in') return false;
       if (filter === 'upcoming' && m.state !== 'pre') return false;
       if (filter === 'finished' && m.state !== 'post') return false;
@@ -1077,6 +1127,7 @@ export default function App() {
               setActiveTeam(null);
               setActiveLeagueView(null);
               setMainMode('matches');
+              setSearchPageOpen(false);
             }}
             className="shrink-0 cursor-pointer"
             aria-label="CorrectSofa home"
@@ -1092,10 +1143,16 @@ export default function App() {
                 type="search"
                 value={searchQuery}
                 onFocus={() => {
-                  if (globalResults.length > 0) setGlobalDropdownOpen(true);
+                  setGlobalDropdownOpen(false);
+                  setSearchPageOpen(true);
+                }}
+                onClick={() => {
+                  setGlobalDropdownOpen(false);
+                  setSearchPageOpen(true);
                 }}
                 onChange={(e) => {
                   setSearchQuery(e.target.value);
+                  setSearchPageOpen(true);
                   if (activeTab !== 'scores') setActiveTab('scores');
                 }}
                 placeholder="Search PSG, Arsenal, Real Madrid…"
@@ -1236,6 +1293,30 @@ export default function App() {
 
       {/* Main Content */}
       <main className="flex-1">
+        {searchPageOpen ? (
+          <SearchPageView
+            query={searchQuery}
+            onQueryChange={(q) => setSearchQuery(q)}
+            allMatches={matches}
+            selectedMatchId={selectedMatchId}
+            subscribedIds={subscribedIds}
+            onSelectMatch={(match) => {
+              setCustomSelectedMatch(null);
+              setActiveTab('scores');
+              setActiveTeam(null);
+              handleSelectMatch(match.id);
+              setSearchPageOpen(false);
+            }}
+            onToggleAlert={handleToggleAlert}
+            onSelectTeam={(team) => {
+              setActiveTab('scores');
+              setActiveTeam({ id: team.id, name: team.name, logo: team.logo });
+              setSearchPageOpen(false);
+            }}
+            onClose={() => setSearchPageOpen(false)}
+          />
+        ) : (
+        <>
         {activeTab === 'auth' && (
           <AuthView
             currentUser={user}
@@ -1694,6 +1775,8 @@ export default function App() {
               </aside>
             </div>
           </div>
+        )}
+        </>
         )}
       </main>
 

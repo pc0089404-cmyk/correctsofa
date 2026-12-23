@@ -102,55 +102,41 @@ export function PredictionsHubView({
                     </div>
                   </button>
 
-                  <div className="grid grid-cols-3 gap-2.5 text-center font-mono-num mb-3">
-                    <div className="rounded-2xl bg-[#0B0C0E] border border-white/[0.06] py-2.5">
-                      <div className="text-[11px] text-[#758EFF] font-sans font-bold">1H</div>
-                      <div className="font-bold text-[15px] text-white mt-0.5">
-                        {pred.firstHalfPick.home}-{pred.firstHalfPick.away}
+                  {!isPost ? (
+                    <div className="grid grid-cols-3 gap-2.5 text-center font-mono-num mb-3">
+                      <div className="rounded-2xl bg-[#0B0C0E] border border-white/[0.06] py-2.5">
+                        <div className="text-[11px] text-[#758EFF] font-sans font-bold">1H</div>
+                        <div className="font-bold text-[15px] text-white mt-0.5">
+                          {pred.firstHalfPick.home}-{pred.firstHalfPick.away}
+                        </div>
+                      </div>
+                      <div className="rounded-2xl bg-[#0B0C0E] border border-white/[0.06] py-2.5">
+                        <div className="text-[11px] text-[#32D583] font-sans font-bold">2H</div>
+                        <div className="font-bold text-[15px] text-white mt-0.5">
+                          {pred.secondHalfPick.home}-{pred.secondHalfPick.away}
+                        </div>
+                      </div>
+                      <div className="rounded-2xl py-2.5 border bg-[#5C7CFA]/22 border-[#758EFF]/45">
+                        <div className="text-[11px] text-[#8DA2FF] font-sans font-bold">FT Pick</div>
+                        <div className="font-bold text-[15px] text-white mt-0.5">
+                          {pred.fullTimePick.home}-{pred.fullTimePick.away}
+                        </div>
                       </div>
                     </div>
-                    <div className="rounded-2xl bg-[#0B0C0E] border border-white/[0.06] py-2.5">
-                      <div className="text-[11px] text-[#32D583] font-sans font-bold">2H</div>
-                      <div className="font-bold text-[15px] text-white mt-0.5">
-                        {pred.secondHalfPick.home}-{pred.secondHalfPick.away}
-                      </div>
-                    </div>
-                    <div
-                      className={`rounded-2xl py-2.5 border ${
-                        isPost
-                          ? match.home.score === pred.fullTimePick.home && match.away.score === pred.fullTimePick.away
-                            ? 'bg-[#32D583]/15 border-[#32D583]/40'
-                            : 'bg-[#5C7CFA]/15 border-white/[0.08]'
-                          : 'bg-[#5C7CFA]/22 border-[#758EFF]/45'
-                      }`}
-                    >
-                      <div className="text-[11px] text-[#8DA2FF] font-sans font-bold">FT Pick</div>
-                      <div className="font-bold text-[15px] text-white mt-0.5">
-                        {pred.fullTimePick.home}-{pred.fullTimePick.away}
-                      </div>
-                    </div>
-                  </div>
-
-                  {isPost && (
-                    <div
-                      className={`rounded-xl py-1.5 px-3 text-center text-[12px] font-bold ${
-                        match.home.score === pred.fullTimePick.home && match.away.score === pred.fullTimePick.away
-                          ? 'bg-[#32D583]/15 text-[#32D583] border border-[#32D583]/30'
-                          : 'bg-white/[0.04] text-[#B8BDC7] border border-white/[0.06]'
-                      }`}
-                    >
-                      {match.home.score === pred.fullTimePick.home && match.away.score === pred.fullTimePick.away
-                        ? '🎯 Exact FT Score WON'
-                        : `Final: ${match.home.score}-${match.away.score} · FT Missed`}
+                  ) : (
+                    <div className="rounded-xl py-2.5 px-3 text-center text-[12px] font-semibold bg-white/[0.04] text-[#98A0AD] border border-white/[0.07]">
+                      Predictions closed · Final {match.home.score}-{match.away.score}
                     </div>
                   )}
                 </div>
 
                 <div className="flex items-center justify-between gap-2 pt-3 border-t border-white/[0.06] text-[12px]">
                   <span className="text-[#B8BDC7] font-mono-num truncate">
-                    {pred.ggNgPick} · DC {pred.doubleChanceBest.code} · {pred.confidence}%
+                    {isPost
+                      ? 'Corners & Goal Kicks open'
+                      : `${pred.ggNgPick} · DC ${pred.doubleChanceBest.code} · ${pred.confidence}%`}
                   </span>
-                  {!isPost && (
+                  {!isPost ? (
                     <button
                       type="button"
                       onClick={() => onSaveSlip(match, pred)}
@@ -158,6 +144,14 @@ export function PredictionsHubView({
                     >
                       <Bookmark className="w-3.5 h-3.5" />
                       <span>Save</span>
+                    </button>
+                  ) : (
+                    <button
+                      type="button"
+                      onClick={() => onSelectMatch(match.id)}
+                      className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-full bg-[#32D583]/15 hover:bg-[#32D583]/25 text-[11.5px] font-bold text-[#32D583] shrink-0 cursor-pointer"
+                    >
+                      <span>Corners</span>
                     </button>
                   )}
                 </div>

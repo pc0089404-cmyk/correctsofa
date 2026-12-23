@@ -11,6 +11,10 @@ export interface TeamInfo {
   form: string;
   record: string;
   firstHalfScore: number | null;
+  varActive?: boolean;
+  varText?: string;
+  scoreCorrected?: boolean;
+  scoreCorrectedText?: string;
 }
 
 export interface MatchOdds {
@@ -263,3 +267,72 @@ export interface SavedSlip {
   status: 'pending' | 'won' | 'lost';
   createdAt: number;
 }
+
+export interface SetPieceLinePrediction {
+  line: number;
+  label: string;
+  overPct: number;
+  underPct: number;
+  recommended: 'OVER' | 'UNDER';
+  recommendedPct: number;
+}
+
+export interface SetPiecePredictions {
+  expectedCorners: number;
+  expectedGoalKicks: number;
+  tempoLabel: 'Low Tempo' | 'Balanced Tempo' | 'High Tempo';
+  cornerLines: SetPieceLinePrediction[];
+  goalKickLines: SetPieceLinePrediction[];
+  primaryCornerPick: SetPieceLinePrediction;
+  primaryGoalKickPick: SetPieceLinePrediction;
+}
+
+export interface FullAiModel {
+  id: string;
+  name: string;
+  provider: string;
+  stars: number;
+  badge: string;
+  specialty: string;
+  isAuto?: boolean;
+}
+
+export interface FullAiBetPick {
+  id: string;
+  category: 'Goals' | 'BTTS' | '1st Half' | 'Full-Time' | 'Double Chance' | 'Corners' | 'Goal Kicks';
+  market: string;
+  pick: string;
+  probability: number;
+  side?: 'OVER' | 'UNDER' | 'YES' | 'NO' | '1' | 'X' | '2' | '1X' | '12' | 'X2';
+  confidence: 'Very High' | 'High' | 'Good' | 'Value';
+}
+
+export interface FullAiPlayerProp {
+  player: string;
+  teamName: string;
+  teamSide: 'home' | 'away';
+  market: string;
+  probability: number;
+}
+
+export interface FullAiAnalysisResult {
+  matchId: string;
+  homeName: string;
+  awayName: string;
+  modelId: string;
+  modelName: string;
+  modelStars: number;
+  summary: string;
+  predictedFullTime: string;
+  predictedFirstHalf: string;
+  expectedCorners: number;
+  expectedGoalKicks: number;
+  picks: FullAiBetPick[];
+  playerProps: FullAiPlayerProp[];
+  analyzedAt: string;
+  poweredByAi?: boolean;
+  googleGrounded?: boolean;
+  googleSources?: Array<{ title: string; url: string }>;
+  webInsights?: string[];
+}
+

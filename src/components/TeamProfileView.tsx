@@ -1,9 +1,10 @@
 import { useEffect, useState } from 'react';
-import { ArrowLeft, Calendar, MapPin } from 'lucide-react';
+import { ArrowLeft, Calendar, MapPin, Sparkles } from 'lucide-react';
 import { MatchItem, MatchPrediction, TeamSchedulePayload } from '../types';
 import { computeMatchPrediction } from '../lib/predictions';
 import { fetchTeamScheduleWithFallback } from '../lib/liveFallback';
 import { TeamCrest } from './TeamCrest';
+import { FullAiBrain } from './FullAiBrain';
 
 interface TeamProfileViewProps {
   teamId: string;
@@ -34,7 +35,7 @@ export function TeamProfileView({ teamId, initialName, initialLogo, onBack, onSe
   const [data, setData] = useState<TeamSchedulePayload | null>(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState('');
-  const [tab, setTab] = useState<'upcoming' | 'recent'>('upcoming');
+  const [tab, setTab] = useState<'upcoming' | 'recent' | 'ai'>('upcoming');
 
   useEffect(() => {
     let cancelled = false;
@@ -195,14 +196,35 @@ export function TeamProfileView({ teamId, initialName, initialLogo, onBack, onSe
               <button
                 type="button"
                 onClick={() => setTab('recent')}
-                className={`px-3 py-1 text-[11px] font-semibold rounded-md transition-colors ${
+                className={`px-3 py-1 text-[11px] font-semibold rounded-md transition-colors cursor-pointer ${
                   tab === 'recent' ? 'bg-[#374DF5] text-white' : 'text-slate-600 dark:text-slate-300 hover:bg-slate-200/70 dark:hover:bg-[#1E2636]'
                 }`}
               >
                 Results ({data?.recent.length || 0})
               </button>
+              <button
+                type="button"
+                onClick={() => setTab('ai')}
+                className={`px-3 py-1 text-[11px] font-bold rounded-md inline-flex items-center gap-1 transition-colors cursor-pointer ${
+                  tab === 'ai' ? 'bg-[#32D583] text-[#052E16]' : 'text-[#32D583] hover:bg-[#32D583]/15'
+                }`}
+              >
+                <Sparkles className="w-3 h-3" />
+                <span>Full AI</span>
+              </button>
             </div>
 
+            {tab === 'ai' ? (
+              <div className="p-4 bg-[#000000]">
+                {nextMatch ? (
+                  <FullAiBrain match={nextMatch} />
+                ) : (
+                  <div className="p-8 text-center text-[13px] text-[#8E94A0] rounded-2xl bg-[#15171A] border border-white/[0.08]">
+                    No upcoming match scheduled for AI prediction yet.
+                  </div>
+                )}
+              </div>
+            ) : (
             <div className="divide-y divide-slate-100 dark:divide-[#1E2636]">
               {(tab === 'upcoming' ? data?.upcoming || [] : data?.recent || []).length === 0 ? (
                 <div className="p-6 text-center text-xs text-slate-500">
@@ -253,6 +275,7 @@ export function TeamProfileView({ teamId, initialName, initialLogo, onBack, onSe
                 })
               )}
             </div>
+            )}
           </div>
         </>
       )}

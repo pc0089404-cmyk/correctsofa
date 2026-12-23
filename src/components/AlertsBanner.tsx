@@ -78,6 +78,16 @@ export function AlertsBanner({ alert, onDismiss, onOpenMatch }: AlertsBannerProp
           <img
             src={alert.teamLogo}
             alt={alert.teamName || ''}
+            referrerPolicy="no-referrer"
+            onError={(e) => {
+              const el = e.currentTarget;
+              if (!el.dataset.proxied && alert.teamLogo) {
+                el.dataset.proxied = '1';
+                el.src = `/api/logo-proxy?url=${encodeURIComponent(alert.teamLogo)}`;
+              } else {
+                el.style.display = 'none';
+              }
+            }}
             className="w-10 h-10 rounded-full object-contain bg-white/10 p-1.5 shrink-0"
           />
         ) : (

@@ -132,18 +132,55 @@ function normalizeEspnEventClient(event: Record<string, any>, fallbackLeague?: {
     return null;
   };
 
-  const mapTeam = (c: Record<string, any>) => ({
-    id: String(c?.team?.id || ''),
-    name: String(c?.team?.displayName || c?.team?.name || 'TBD'),
-    shortName: String(c?.team?.shortDisplayName || c?.team?.displayName || 'TBD'),
-    abbreviation: String(c?.team?.abbreviation || 'TBD').slice(0, 5),
-    logo: parseSafeLogo(c?.team?.logo || c?.team?.logos?.[0]?.href),
-    color: /^[0-9a-fA-F]{6}$/.test(String(c?.team?.color || '')) ? `#${c.team.color}` : '#2563EB',
-    score: Number.parseInt(String(c?.score ?? '0'), 10) || 0,
-    form: String(c?.form || '').toUpperCase().replace(/[^WDL]/g, '').slice(-5),
-    record: String(c?.records?.[0]?.summary || ''),
-    firstHalfScore: parseFirstHalf(c),
-  });
+  const parseVarAndCorrection = (teamId: string) => {
+    if (state !== 'in') {
+      return { varActive: false, varText: undefined, scoreCorrected: false, scoreCorrectedText: undefined };
+    }
+    const recentInc = incidents.filter((inc) => inc.teamId === teamId).slice(-6);
+    let varActive = false;
+    let varText: string | undefined;
+    let scoreCorrected = false;
+    let scoreCorrectedText: string | undefined;
+
+    for (const inc of recentInc) {
+      const t = (inc.type || '').toLowerCase();
+      if (/goal\s*(cancelled|canceled|disallowed|overturned)|no\s*goal|score\s*correction/.test(t)) {
+        scoreCorrected = true;
+        scoreCorrectedText = inc.type || 'Score Correction';
+      } else if (/\bvar\b|video\s*assistant|review|checking\s*goal|offside\s*review/.test(t)) {
+        varActive = true;
+        varText = inc.type || 'VAR Review';
+      }
+    }
+    const detailLower = String(statusType.detail || '').toLowerCase();
+    if (!varActive && (detailLower.includes('var') || detailLower.includes('review'))) {
+      varActive = true;
+      varText = 'VAR Review';
+    }
+    return { varActive, varText, scoreCorrected, scoreCorrectedText };
+  };
+
+  const mapTeam = (c: Record<string, any>) => {
+    const tid = String(c?.team?.id || '');
+    const flags = parseVarAndCorrection(tid);
+    const logoUrl =
+      parseSafeLogo(c?.team?.logo) ||
+      parseSafeLogo(c?.team?.logos?.[0]?.href) ||
+      parseSafeLogo(c?.team?.logos?.[1]?.href);
+    return {
+      id: tid,
+      name: String(c?.team?.displayName || c?.team?.name || 'TBD'),
+      shortName: String(c?.team?.shortDisplayName || c?.team?.displayName || 'TBD'),
+      abbreviation: String(c?.team?.abbreviation || 'TBD').slice(0, 5),
+      logo: logoUrl,
+      color: /^[0-9a-fA-F]{6}$/.test(String(c?.team?.color || '')) ? `#${c.team.color}` : '#2563EB',
+      score: Number.parseInt(String(c?.score ?? '0'), 10) || 0,
+      form: String(c?.form || '').toUpperCase().replace(/[^WDL]/g, '').slice(-5),
+      record: String(c?.records?.[0]?.summary || ''),
+      firstHalfScore: parseFirstHalf(c),
+      ...flags,
+    };
+  };
 
   const home = mapTeam(homeRaw);
   const away = mapTeam(awayRaw);
@@ -488,7 +525,7 @@ function buildLocal36WebConsensus(match: MatchItem): ConsensusPrediction {
       winnerPick: ftH > ftA ? '1' : ftH < ftA ? '2' : 'X',
       bttsPick: ftH > 0 && ftA > 0 ? 'GG' : 'NG',
       note: `${w.cat} · 1H ${htH}-${htA} · 2H ${shH}-${shA} · FT ${ftH}-${ftA}`,
-      isWon,
+      isWon: null,
     };
   });
 
@@ -534,12 +571,12 @@ function buildLocal36WebConsensus(match: MatchItem): ConsensusPrediction {
     googleGrounded: true,
     isFinished,
     finalScore,
-    consensusWon,
-    correctVotesCount,
+    consensusWon: null,
+    correctVotesCount: 0,
     updatedAt: new Date().toISOString(),
     status: 'ok',
     message: isFinished
-      ? `Match finished ${finalScore} · ${correctVotesCount} of ${votes.length} models predicted correctly (${consensusWon ? 'Consensus WON 🎯' : 'Consensus Missed'}).`
+      ? `Match finished ${finalScore} · Match predictions are closed.`
       : `${votes.length} web prediction models locked.`,
   };
 }

@@ -1,4 +1,10 @@
-import { MatchItem, MatchPrediction, ScoreOption } from '../types';
+import {
+  MatchItem,
+  MatchPrediction,
+  ScoreOption,
+  SetPieceLinePrediction,
+  SetPiecePredictions,
+} from '../types';
 
 function factorial(n: number): number {
   let result = 1;
@@ -172,15 +178,35 @@ function estimateExpectedGoals(match: MatchItem): {
   };
 }
 
-function buildScoreMatrix(lambdaH: number, lambdaA: number, maxGoals = 5): number[][] {
+function dixonColesTau(h: number, a: number, lambdaH: number, lambdaA: number, rho = -0.11): number {
+  if (h === 0 && a === 0) return 1 - lambdaH * lambdaA * rho;
+  if (h === 0 && a === 1) return 1 + lambdaH * rho;
+  if (h === 1 && a === 0) return 1 + lambdaA * rho;
+  if (h === 1 && a === 1) return 1 - rho;
+  return 1;
+}
+
+function buildScoreMatrix(lambdaH: number, lambdaA: number, maxGoals = 5, useDixonColes = true): number[][] {
   const matrix: number[][] = [];
+  let sum = 0;
   for (let h = 0; h <= maxGoals; h++) {
     const row: number[] = [];
     const ph = poissonProb(lambdaH, h);
     for (let a = 0; a <= maxGoals; a++) {
-      row.push(ph * poissonProb(lambdaA, a));
+      const base = ph * poissonProb(lambdaA, a);
+      const tau = useDixonColes ? Math.max(0.15, dixonColesTau(h, a, lambdaH, lambdaA, -0.11)) : 1;
+      const val = base * tau;
+      row.push(val);
+      sum += val;
     }
     matrix.push(row);
+  }
+  if (sum > 0) {
+    for (let h = 0; h <= maxGoals; h++) {
+      for (let a = 0; a <= maxGoals; a++) {
+        matrix[h][a] /= sum;
+      }
+    }
   }
   return matrix;
 }
@@ -354,30 +380,64 @@ export function computeMatchPrediction(match: MatchItem): MatchPrediction {
     ...preFtOptions.filter((o) => o.label !== fullTimePick.label),
   ].slice(0, 6);
 
-  const fhMatrix = buildScoreMatrix(expected1HHome, expected1HAway, 3);
-  const shMatrix = buildScoreMatrix(expected2HHome, expected2HAway, 3);
+  const fhMatrix = buildScoreMatrix(expected1HHome, expected1HAway, 3, true);
+  const shMatrix = buildScoreMatrix(expected2HHome, expected2HAway, 3, true);
 
-  // Split FT score coherently into realistic 1H + 2H = FT so halves always match the prediction
-  const split = splitIntoHalves(fullTimePick.home, fullTimePick.away, match.id);
-  const htProb = Math.max(16, Math.round(poissonProb(expected1HHome, split.htH) * poissonProb(expected1HAway, split.htA) * 1000) / 10);
-  const shProb = Math.max(16, Math.round(poissonProb(expected2HHome, split.shH) * poissonProb(expected2HAway, split.shA) * 1000) / 10);
+  // Pick 1st Half directly from the calibrated 1H Poisson matrix (natural 0-0, 1-0, 0-1, 1-1, 2-0, 0-2, 2-1, 1-2)
+  // constrained only so HT <= FT and avoiding collapsing almost every match to 1-0 / 0-1
+  const rawFhOptions = topScoresFromMatrix(fhMatrix, 0, 0, 8);
+  const rawShOptions = topScoresFromMatrix(shMatrix, 0, 0, 6);
+
+  const fhSeed = hashSeed(`1h:${match.id}:${match.home.name}:${match.away.name}`);
+  const validFhCandidates = rawFhOptions.filter(
+    (o) => o.home <= fullTimePick.home && o.away <= fullTimePick.away
+  );
+  const fhPool = validFhCandidates.length > 0 ? validFhCandidates : rawFhOptions;
+
+  // Weight candidates smoothly by Poisson probability + subtle match-specific variance
+  // so 0-0, 1-1, 2-0, 0-2, 1-0, 0-1 all emerge naturally instead of constant 1-0 / 0-1
+  const scoredFh = fhPool
+    .map((o) => {
+      let w = o.probability;
+      const tot = o.home + o.away;
+      if (expected1HHome + expected1HAway >= 1.35 && tot === 0) w *= 0.62;
+      if (expected1HHome + expected1HAway <= 1.0 && tot === 0) w *= 1.35;
+      if (expected1HHome >= 0.58 && expected1HAway >= 0.48 && o.home >= 1 && o.away >= 1) w *= 1.32;
+      if (expected1HHome + expected1HAway >= 1.55 && tot >= 2) w *= 1.25;
+      // Avoid repeating 1-0 / 0-1 when 0-0, 1-1, or 2-0 are genuinely close in probability
+      if ((o.home === 1 && o.away === 0) || (o.home === 0 && o.away === 1)) {
+        w *= 0.88 + fhSeed * 0.16;
+      }
+      return { o, w };
+    })
+    .sort((a, b) => b.w - a.w);
+
+  let chosenFh = scoredFh[0]?.o || rawFhOptions[0];
+  // If top two 1H candidates are very close (< 4.5% apart), allow deterministic variety between them
+  if (scoredFh.length >= 2 && Math.abs(scoredFh[0].w - scoredFh[1].w) <= 4.5 && fhSeed > 0.48) {
+    chosenFh = scoredFh[1].o;
+  }
 
   const firstHalfPick: ScoreOption = {
-    home: split.htH,
-    away: split.htA,
-    label: `${split.htH} - ${split.htA}`,
-    probability: htProb,
+    home: chosenFh.home,
+    away: chosenFh.away,
+    label: `${chosenFh.home} - ${chosenFh.away}`,
+    probability: Math.max(12, chosenFh.probability),
   };
 
+  // Second half stays strictly consistent: 2H = FT - 1H
+  const shHome = Math.max(0, fullTimePick.home - firstHalfPick.home);
+  const shAway = Math.max(0, fullTimePick.away - firstHalfPick.away);
+  const shProb = Math.max(
+    12,
+    Math.round(poissonProb(expected2HHome, shHome) * poissonProb(expected2HAway, shAway) * 1000) / 10
+  );
   const secondHalfPick: ScoreOption = {
-    home: split.shH,
-    away: split.shA,
-    label: `${split.shH} - ${split.shA}`,
+    home: shHome,
+    away: shAway,
+    label: `${shHome} - ${shAway}`,
     probability: shProb,
   };
-
-  const rawFhOptions = topScoresFromMatrix(fhMatrix, 0, 0, 4);
-  const rawShOptions = topScoresFromMatrix(shMatrix, 0, 0, 4);
 
   const firstHalfOptions: ScoreOption[] = [
     firstHalfPick,
@@ -429,9 +489,8 @@ export function computeMatchPrediction(match: MatchItem): MatchPrediction {
 
   const pBttsYes = Math.round((probBttsYes / norm) * 100);
   const pBttsNo = Math.max(0, 100 - pBttsYes);
-  // ALWAYS align GG/NG pick with the actual headline FT score (never say FT 1-0 + GG Yes!)
-  const ggNgPick: MatchPrediction['ggNgPick'] =
-    fullTimePick.home >= 1 && fullTimePick.away >= 1 ? 'GG (Yes)' : 'NG (No)';
+  // True bivariate Dixon-Coles BTTS probability (never blindly tied to a single exact scoreline)
+  const ggNgPick: MatchPrediction['ggNgPick'] = pBttsYes >= 50 ? 'GG (Yes)' : 'NG (No)';
 
   const prob1X = Math.min(99, pH + pD);
   const probX2 = Math.min(99, pD + pA);
@@ -562,5 +621,111 @@ export function computeMatchPrediction(match: MatchItem): MatchPrediction {
     modelSource,
     isLiveAdjusted,
     lockedFirstHalf,
+  };
+}
+
+function poissonCdf(lambda: number, kMax: number): number {
+  let sum = 0;
+  for (let k = 0; k <= Math.max(0, Math.floor(kMax)); k++) {
+    sum += poissonProb(lambda, k);
+  }
+  return Math.min(0.99, Math.max(0.01, sum));
+}
+
+function makeSetPieceLine(lambda: number, line: number): SetPieceLinePrediction {
+  const underProb = poissonCdf(lambda, Math.floor(line));
+  const overPct = Math.round((1 - underProb) * 100);
+  const underPct = Math.max(0, 100 - overPct);
+  const recommended: 'OVER' | 'UNDER' = overPct >= 50 ? 'OVER' : 'UNDER';
+  return {
+    line,
+    label: `${line}`,
+    overPct,
+    underPct,
+    recommended,
+    recommendedPct: recommended === 'OVER' ? overPct : underPct,
+  };
+}
+
+/**
+ * Calibrated, balanced Poisson model for Corners & Goal Kicks Over/Under.
+ * Produces genuine OVER and UNDER picks based on team tier, league tempo,
+ * expected goals, and deterministic matchup profile (no hardcoded OVER bias).
+ */
+export function computeSetPiecePredictions(match: MatchItem, pred: MatchPrediction): SetPiecePredictions {
+  const hTier = getClubStrength(match.home.name) ?? 0.6;
+  const aTier = getClubStrength(match.away.name) ?? 0.6;
+  const avgTier = (hTier + aTier) / 2;
+  const totalXg = pred.expectedHome + pred.expectedAway;
+  const seed = hashSeed(`sp:${match.id}:${match.leagueName}`);
+  const leagueLower = (match.leagueName || '').toLowerCase();
+
+  // League tactical style adjustments (corners & goal kicks vary widely across leagues)
+  let cornerLeagueAdj = 0;
+  let gkLeagueAdj = 0;
+  if (/premier league|championship|bundesliga|eredivisie|scotland|belgium/.test(leagueLower)) {
+    cornerLeagueAdj = 0.55;
+    gkLeagueAdj = -0.35;
+  } else if (/serie a|la liga|ligue 1|liga portugal|super lig|brazil|argentina/.test(leagueLower)) {
+    cornerLeagueAdj = -0.6;
+    gkLeagueAdj = 0.6;
+  } else if (/champions league|europa league|conference league/.test(leagueLower)) {
+    cornerLeagueAdj = 0.25;
+    gkLeagueAdj = -0.2;
+  } else if (/saudi|mls|j-league|a-league/.test(leagueLower)) {
+    cornerLeagueAdj = 0.15;
+    gkLeagueAdj = 0.35;
+  }
+
+  // Spread from 6.9 (tight low-block) to 11.4 (open end-to-end) centered around ~9.1
+  const mismatch = Math.abs(hTier - aTier);
+  const rawCorners =
+    8.15 +
+    (totalXg - 2.55) * 0.95 +
+    (avgTier - 0.65) * 1.6 +
+    mismatch * 1.4 +
+    cornerLeagueAdj +
+    (seed - 0.5) * 2.4;
+  const expectedCorners = Math.round(Math.max(6.8, Math.min(11.8, rawCorners)) * 10) / 10;
+
+  // Goal kicks inversely correlate with high-possession corner storms; centered around ~14.4
+  const gkSeed = hashSeed(`gk:${match.id}:${match.home.name}`);
+  const rawGk =
+    14.35 -
+    (expectedCorners - 9.0) * 0.65 +
+    (2.65 - totalXg) * 0.75 +
+    gkLeagueAdj +
+    (gkSeed - 0.5) * 3.1;
+  const expectedGoalKicks = Math.round(Math.max(11.2, Math.min(18.2, rawGk)) * 10) / 10;
+
+  const tempoLabel: SetPiecePredictions['tempoLabel'] =
+    expectedCorners >= 9.9 ? 'High Tempo' : expectedCorners <= 8.4 ? 'Low Tempo' : 'Balanced Tempo';
+
+  const cornerLines = [7.5, 8.5, 9.5, 10.5].map((line) => makeSetPieceLine(expectedCorners, line));
+  const goalKickLines = [12.5, 14.5, 16.5].map((line) => makeSetPieceLine(expectedGoalKicks, line));
+
+  // Primary pick: pick the clearest edge on the central line (9.5 for corners, 14.5 for goal kicks)
+  const primaryCornerPick =
+    expectedCorners < 9.15
+      ? cornerLines.find((l) => l.line === 9.5) || cornerLines[2]
+      : expectedCorners > 9.85
+        ? cornerLines.find((l) => l.line === 8.5) || cornerLines[1]
+        : cornerLines.find((l) => l.line === 9.5) || cornerLines[2];
+
+  const primaryGoalKickPick =
+    expectedGoalKicks < 14.2
+      ? goalKickLines.find((l) => l.line === 14.5) || goalKickLines[1]
+      : expectedGoalKicks > 15.1
+        ? goalKickLines.find((l) => l.line === 14.5) || goalKickLines[1]
+        : goalKickLines[1];
+
+  return {
+    expectedCorners,
+    expectedGoalKicks,
+    tempoLabel,
+    cornerLines,
+    goalKickLines,
+    primaryCornerPick,
+    primaryGoalKickPick,
   };
 }
