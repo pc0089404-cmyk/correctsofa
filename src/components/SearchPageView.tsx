@@ -67,6 +67,11 @@ export function SearchPageView({
   const [searchingGlobal, setSearchingGlobal] = useState(false);
 
 
+  const handleBack = () => {
+    onQueryChange('');
+    onClose();
+  };
+
   useEffect(() => {
     inputRef.current?.focus();
     const prevOverflow = document.body.style.overflow;
@@ -206,7 +211,7 @@ export function SearchPageView({
         <div className="max-w-[960px] mx-auto flex items-center gap-3">
           <button
             type="button"
-            onClick={onClose}
+            onClick={handleBack}
             aria-label="Back to matches"
             className="w-11 h-11 rounded-full bg-[#101729] border border-[#5C7CFA]/30 text-[#E5E7EB] hover:border-[#5C7CFA] inline-flex items-center justify-center shrink-0 transition-colors cursor-pointer"
           >
@@ -288,47 +293,7 @@ export function SearchPageView({
 
 
 
-        {/* 2) LAST PLAYED MATCHES (recent scores across last days) */}
-        {hasQuery && finishedDirect.length > 0 && (
-          <section className="space-y-3">
-            <div className="flex flex-wrap items-center justify-between gap-2 px-1">
-              <div className="flex items-center gap-2">
-                <Calendar className="w-4 h-4 text-[#FBBF24]" />
-                <h2 className="text-[15.5px] font-display font-bold text-white">
-                  Last Played &amp; Recent Results ({finishedDirect.length})
-                </h2>
-              </div>
-              <span className="text-[11.5px] text-[#94A3B8]">Past days &amp; today</span>
-            </div>
-
-            <div className="bg-[#0D1322] border border-[#F59E0B]/30 rounded-2xl overflow-hidden divide-y divide-[#24304D]">
-              {finishedDirect.map((m) => (
-                <div key={m.id}>
-                  <div className="px-4 py-2 bg-[#131B2E] border-b border-[#24304D] flex items-center justify-between gap-2 text-[11.5px]">
-                    <span className="font-semibold text-[#94A3B8] truncate">
-                      {m.country} · {m.leagueName}
-                    </span>
-                    <span className="font-bold text-[#FBBF24] shrink-0">
-                      {formatMatchDateBadge(m.date)} · Final
-                    </span>
-                  </div>
-                  <MatchRow
-                    match={m}
-                    selected={selectedMatchId === m.id}
-                    isSubscribed={subscribedIds.includes(m.id)}
-                    onSelect={() => {
-                      onSelectMatch(m);
-                      onClose();
-                    }}
-                    onToggleAlert={() => onToggleAlert(m)}
-                  />
-                </div>
-              ))}
-            </div>
-          </section>
-        )}
-
-        {/* 3) UPCOMING MATCHES */}
+        {/* 2) UPCOMING MATCHES (today, tomorrow, or next days) */}
         {hasQuery && upcomingDirect.length > 0 && (
           <section className="space-y-3">
             <div className="flex flex-wrap items-center justify-between gap-2 px-1">
@@ -368,80 +333,116 @@ export function SearchPageView({
           </section>
         )}
 
-        {/* Searching / Empty state when no direct match hits yet */}
-        {hasQuery && totalDirectCount === 0 && (
-          <div className="bg-[#0D1322] border border-[#24304D] rounded-2xl p-8 text-center flex items-center justify-center">
-            {searchingGlobal ? (
-              <div className="relative w-12 h-12">
-                <div className="absolute inset-0 rounded-full border-2 border-[#5C7CFA]/30 animate-ping" />
-                <div className="w-12 h-12 rounded-full border-3 border-[#5C7CFA] border-t-transparent animate-spin" />
+        {/* 3) LAST PLAYED MATCHES (recent scores across last days) */}
+        {hasQuery && finishedDirect.length > 0 && (
+          <section className="space-y-3">
+            <div className="flex flex-wrap items-center justify-between gap-2 px-1">
+              <div className="flex items-center gap-2">
+                <Calendar className="w-4 h-4 text-[#FBBF24]" />
+                <h2 className="text-[15.5px] font-display font-bold text-white">
+                  Last Played &amp; Recent Results ({finishedDirect.length})
+                </h2>
               </div>
-            ) : (
-              <div className="space-y-1">
-                <p className="text-[14.5px] font-semibold text-white">
-                  No direct match found for &ldquo;{query.trim()}&rdquo;
-                </p>
-                <p className="text-[12.5px] text-[#94A3B8]">
-                  Try checking spelling or tap a club below to view its full schedule &amp; past results.
-                </p>
+              <span className="text-[11.5px] text-[#94A3B8]">Past days &amp; today</span>
+            </div>
+
+            <div className="bg-[#0D1322] border border-[#F59E0B]/30 rounded-2xl overflow-hidden divide-y divide-[#24304D]">
+              {finishedDirect.map((m) => (
+                <div key={m.id}>
+                  <div className="px-4 py-2 bg-[#131B2E] border-b border-[#24304D] flex items-center justify-between gap-2 text-[11.5px]">
+                    <span className="font-semibold text-[#94A3B8] truncate">
+                      {m.country} · {m.leagueName}
+                    </span>
+                    <span className="font-bold text-[#FBBF24] shrink-0">
+                      {formatMatchDateBadge(m.date)} · Final
+                    </span>
+                  </div>
+                  <MatchRow
+                    match={m}
+                    selected={selectedMatchId === m.id}
+                    isSubscribed={subscribedIds.includes(m.id)}
+                    onSelect={() => {
+                      onSelectMatch(m);
+                      onClose();
+                    }}
+                    onToggleAlert={() => onToggleAlert(m)}
+                  />
+                </div>
+              ))}
+            </div>
+          </section>
+        )}
+
+        {/* Cool Searching Loading Screen - no written text */}
+        {hasQuery && searchingGlobal && totalDirectCount === 0 && clubs.length === 0 && (
+          <div className="py-20 flex flex-col items-center justify-center">
+            <div className="relative w-16 h-16 flex items-center justify-center">
+              <div className="absolute inset-0 rounded-full bg-gradient-to-tr from-[#38BDF8]/25 to-[#6366F1]/25 blur-xl animate-pulse" />
+              <div className="absolute -inset-1 rounded-full border border-[#38BDF8]/35 animate-ping opacity-60" />
+              <div className="w-14 h-14 rounded-full border-3 border-transparent border-t-[#38BDF8] border-r-[#6366F1] animate-spin" />
+              <div className="absolute w-7 h-7 rounded-full bg-[#0F172A] border border-[#38BDF8]/40 flex items-center justify-center shadow-inner">
+                <Search className="w-3.5 h-3.5 text-[#38BDF8] animate-pulse" />
               </div>
-            )}
+            </div>
           </div>
         )}
 
+        {/* Empty state ONLY when search is finished, no matches found, AND no clubs found */}
+        {hasQuery && !searchingGlobal && totalDirectCount === 0 && clubs.length === 0 && (
+          <div className="bg-[#0D1322] border border-[#24304D] rounded-2xl p-8 text-center flex items-center justify-center">
+            <div className="space-y-1">
+              <p className="text-[14.5px] font-semibold text-white">
+                No direct match found for &ldquo;{query.trim()}&rdquo;
+              </p>
+              <p className="text-[12.5px] text-[#94A3B8]">
+                Try checking spelling or search a club name to view its fixtures &amp; past results.
+              </p>
+            </div>
+          </div>
+        )}
 
-
-        {/* Teams & Clubs Worldwide */}
-        {hasQuery && (searchingGlobal || clubs.length > 0) && (
+        {/* 4) Teams & Clubs Worldwide (under match if match exists, or standalone) */}
+        {hasQuery && clubs.length > 0 && (
           <section className="space-y-3">
             <div className="flex items-center gap-2 px-1">
               <Shield className="w-4 h-4 text-[#818CF8]" />
               <h2 className="text-[15px] font-display font-bold text-white">
-                Teams &amp; Clubs {clubs.length > 0 ? `(${clubs.length})` : ''}
+                Teams &amp; Clubs ({clubs.length})
               </h2>
             </div>
 
-            {searchingGlobal && clubs.length === 0 ? (
-              <div className="bg-[#0D1322] border border-[#24304D] rounded-2xl p-8 text-center flex items-center justify-center">
-                <div className="relative w-10 h-10">
-                  <div className="absolute inset-0 rounded-full border-2 border-[#5C7CFA]/30 animate-ping" />
-                  <div className="w-10 h-10 rounded-full border-3 border-[#5C7CFA] border-t-transparent animate-spin" />
-                </div>
-              </div>
-            ) : (
-              <div className="bg-[#0D1322] border border-[#24304D] rounded-2xl overflow-hidden divide-y divide-[#24304D]">
-                {clubs.map((club) => (
-                  <button
-                    key={club.id}
-                    type="button"
-                    onClick={() => {
-                      onSelectTeam(club);
-                      onClose();
-                    }}
-                    className="w-full flex items-center gap-4 px-5 py-4 hover:bg-[#141D33] text-left transition-colors cursor-pointer"
-                  >
-                    <TeamCrest
-                      src={club.logo}
-                      name={club.name}
-                      abbreviation={club.name.slice(0, 3)}
-                      size="lg"
-                    />
-                    <div className="min-w-0 flex-1">
-                      <p className="text-[16px] font-display font-bold text-white break-words leading-snug">
-                        {club.name}
-                      </p>
-                      <p className="text-[13px] text-[#94A3B8] break-words mt-0.5">
-                        {club.subtitle || 'Football Club'}
-                      </p>
-                      <span className="inline-block mt-1 text-[12px] font-bold text-[#38BDF8]">
-                        Open full schedule, last played &amp; Full AI →
-                      </span>
-                    </div>
-                    <ChevronRight className="w-5 h-5 text-[#818CF8] shrink-0" />
-                  </button>
-                ))}
-              </div>
-            )}
+            <div className="bg-[#0D1322] border border-[#24304D] rounded-2xl overflow-hidden divide-y divide-[#24304D]">
+              {clubs.map((club) => (
+                <button
+                  key={club.id}
+                  type="button"
+                  onClick={() => {
+                    onSelectTeam(club);
+                    onClose();
+                  }}
+                  className="w-full flex items-center gap-4 px-5 py-4 hover:bg-[#141D33] text-left transition-colors cursor-pointer"
+                >
+                  <TeamCrest
+                    src={club.logo}
+                    name={club.name}
+                    abbreviation={club.name.slice(0, 3)}
+                    size="lg"
+                  />
+                  <div className="min-w-0 flex-1">
+                    <p className="text-[16px] font-display font-bold text-white break-words leading-snug">
+                      {club.name}
+                    </p>
+                    <p className="text-[13px] text-[#94A3B8] break-words mt-0.5">
+                      {club.subtitle || 'Football Club'}
+                    </p>
+                    <span className="inline-block mt-1 text-[12px] font-bold text-[#38BDF8]">
+                      Open full schedule, last played &amp; Full AI →
+                    </span>
+                  </div>
+                  <ChevronRight className="w-5 h-5 text-[#818CF8] shrink-0" />
+                </button>
+              ))}
+            </div>
           </section>
         )}
 

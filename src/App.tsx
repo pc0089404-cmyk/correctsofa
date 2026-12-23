@@ -840,6 +840,17 @@ export default function App() {
     };
   }, [accessStatus, isViewingToday, activeLeagueView, dateCompact, fetchMatches]);
 
+  // 60-second background global refresh ensuring matches, scores, and logos update every 1 minute
+  useEffect(() => {
+    if (accessStatus !== 'granted') return;
+    const globalRefreshInterval = window.setInterval(() => {
+      fetchMatches(dateCompact, true);
+    }, 60_000);
+    return () => {
+      window.clearInterval(globalRefreshInterval);
+    };
+  }, [accessStatus, dateCompact, fetchMatches]);
+
   const predictionsCacheRef = useRef<Map<string, MatchPrediction>>(new Map());
   const getOrLockPrediction = useCallback((m: MatchItem): MatchPrediction => {
     let pred = predictionsCacheRef.current.get(m.id);

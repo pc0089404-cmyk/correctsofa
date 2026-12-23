@@ -183,7 +183,7 @@ function normalizeEspnEventClient(event: Record<string, any>, fallbackLeague?: {
       abbreviation: String(c?.team?.abbreviation || 'TBD').slice(0, 5),
       logo: logoUrl,
       color: /^[0-9a-fA-F]{6}$/.test(String(c?.team?.color || '')) ? `#${c.team.color}` : '#2563EB',
-      score: Number.parseInt(String(c?.score ?? '0'), 10) || 0,
+      score: Number.parseInt(String(typeof c?.score === 'object' && c?.score !== null ? ((c.score as any).displayValue ?? (c.score as any).value ?? '0') : (c?.score ?? '0')), 10) || 0,
       form: String(c?.form || '').toUpperCase().replace(/[^WDL]/g, '').slice(-5),
       record: String(c?.records?.[0]?.summary || ''),
       firstHalfScore: parseFirstHalf(c),
@@ -1049,10 +1049,15 @@ function parseSearchTokensClient(raw: string): string[] {
     .replace(/\b\d+\b/g, ' ')
     .replace(/\s+/g, ' ')
     .trim()
+    .replace(/\bnassi\b|\bnassr\b|\balnassr\b|\bal-nassr\b/g, 'al nassr')
     .replace(/\bpsg\b/g, 'paris saint-germain')
     .replace(/\bman u\b|\bman utd\b/g, 'manchester united')
     .replace(/\bman city\b/g, 'manchester city')
-    .replace(/\bnassr\b/g, 'al nassr');
+    .replace(/\bbarca\b/g, 'barcelona')
+    .replace(/\bhilal\b|\balhilal\b|\bal-hilal\b/g, 'al hilal')
+    .replace(/\bittihad\b|\balittihad\b|\bal-ittihad\b/g, 'al ittihad')
+    .replace(/\bgamba\b/g, 'gamba osaka')
+    .replace(/\bsanfrecce\b/g, 'sanfrecce hiroshima');
   return Array.from(new Set(clean.split(/\s+/).filter((t) => t.length >= 2)));
 }
 
@@ -1061,10 +1066,11 @@ function matchMatchesClientTokens(m: MatchItem, rawQ: string, tokens: string[]):
     .toLowerCase()
     .normalize('NFD')
     .replace(/[\u0300-\u036f]/g, '')
-    .replace(/\bal nassr\b/g, 'al nassr nassr')
-    .replace(/\bnassr\b/g, 'al nassr nassr')
+    .replace(/\bal nassr\b|\bnassr\b|\bnassi\b|\balnassr\b/g, 'al nassr nassr nassi alnassr')
     .replace(/\bmanchester united\b/g, 'manchester united man u man utd')
     .replace(/\bmanchester city\b/g, 'manchester city man city')
+    .replace(/\bgamba osaka\b|\bgamba\b/g, 'gamba osaka gamba')
+    .replace(/\bsanfrecce hiroshima\b|\bsanfrecce\b/g, 'sanfrecce hiroshima sanfrecce')
     .replace(/\bparis saint-germain\b|\bparis sg\b/g, 'paris saint-germain paris sg psg');
   const qLow = rawQ.toLowerCase().trim();
   if (hay.includes(qLow)) return true;
@@ -1079,7 +1085,12 @@ function matchMatchesClientTokens(m: MatchItem, rawQ: string, tokens: string[]):
     const matchSideB = vsParts[1].some((t) => hay.includes(t)) || vsParts[1].every((t) => hay.includes(t));
     return matchSideA && matchSideB;
   }
-  return tokens.length > 0 && (tokens.some((t) => hay.includes(t)) || tokens.every((t) => hay.includes(t)));
+  if (tokens.length === 0) return false;
+  const sigTokens = tokens.filter((t) => !['al', 'el', 'fc', 'cf', 'sc', 'cd', 'de', 'la', 'the', 'vs'].includes(t));
+  if (sigTokens.length > 0) {
+    return sigTokens.some((t) => hay.includes(t));
+  }
+  return tokens.some((t) => hay.includes(t));
 }
 
 export async function fetchUniversalMatchSearchWithFallback(
@@ -1159,6 +1170,59 @@ export async function fetchUniversalMatchSearchWithFallback(
           .map(normalizeSportsDbEvent)
           .filter((x): x is MatchItem => Boolean(x))
       )
+    );
+  } else {
+    // Direct club schedule search for standalone APK mode (e.g. Al Nassr, Gamba Osaka)
+    tasks.push(
+      (async () => {
+        try {
+          const teamSearchQ = tokens[0] || q;
+          const res = await simpleCorsJsonGet<Record<string, any>>(
+            `https://site.web.api.espn.com/apis/search/v2?query=${encodeURIComponent(teamSearchQ)}&limit=3&type=team`,
+            4000
+          );
+          if (!res.ok || !res.data) return [];
+          const contents: Record<string, any>[] = Array.isArray(res.data?.results?.[0]?.contents)
+            ? res.data.results[0].contents
+            : [];
+          const teamIds: string[] = [];
+          for (const item of contents) {
+            const uid = String(item?.uid || '');
+            if (item?.sport !== 'soccer' && !uid.startsWith('s:600~')) continue;
+            const matchId = uid.match(/~t:(\d+)/);
+            if (matchId?.[1] && !teamIds.includes(matchId[1])) teamIds.push(matchId[1]);
+          }
+          if (teamIds.length === 0) return [];
+          const subTasks = teamIds.slice(0, 2).map(async (tId) => {
+            const [upR, pastR] = await Promise.allSettled([
+              simpleCorsJsonGet<{ events?: Record<string, any>[] }>(
+                `https://site.api.espn.com/apis/site/v2/sports/soccer/all/teams/${tId}/schedule?fixture=true`,
+                4500
+              ),
+              simpleCorsJsonGet<{ events?: Record<string, any>[] }>(
+                `https://site.api.espn.com/apis/site/v2/sports/soccer/all/teams/${tId}/schedule`,
+                4500
+              ),
+            ]);
+            const evs: Record<string, any>[] = [];
+            if (upR.status === 'fulfilled' && upR.value.ok && Array.isArray(upR.value.data?.events)) {
+              evs.push(...upR.value.data.events);
+            }
+            if (pastR.status === 'fulfilled' && pastR.value.ok && Array.isArray(pastR.value.data?.events)) {
+              evs.push(...pastR.value.data.events);
+            }
+            return safeNormalizeEvents(evs).filter((m) => matchMatchesClientTokens(m, q, tokens));
+          });
+          const subRes = await Promise.allSettled(subTasks);
+          const out: MatchItem[] = [];
+          for (const sr of subRes) {
+            if (sr.status === 'fulfilled') out.push(...sr.value);
+          }
+          return out;
+        } catch {
+          return [];
+        }
+      })()
     );
   }
 

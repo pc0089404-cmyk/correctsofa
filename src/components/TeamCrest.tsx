@@ -205,19 +205,61 @@ export function TeamCrest({ src, name, abbreviation, color = '#2563EB', size = '
   else if (stage === 'resolved_alt' && resolvedUrl) displaySrc = getAlternateCdnUrl(resolvedUrl);
 
   if (!displaySrc || stage === 'failed') {
-    const cleanName = (name || 'FC').trim();
-    const fallbackLogo = `https://ui-avatars.com/api/?name=${encodeURIComponent(cleanName)}&background=0F172A&color=38BDF8&bold=true&size=128`;
+    const cleanName = (name || abbreviation || 'FC').trim();
+    const initials = (abbreviation || cleanName.slice(0, 3)).toUpperCase().replace(/[^A-Z0-9]/g, '').slice(0, 3) || 'FC';
+    const hash = cleanName.split('').reduce((acc, char) => acc + char.charCodeAt(0), 0);
+    const primaryGradients = [
+      ['#1E3A8A', '#3B82F6'], // Navy to Blue
+      ['#065F46', '#10B981'], // Forest to Emerald
+      ['#831843', '#EC4899'], // Deep Pink
+      ['#78350F', '#F59E0B'], // Amber
+      ['#4C1D95', '#8B5CF6'], // Purple
+      ['#1E293B', '#475569'], // Slate
+      ['#991B1B', '#EF4444'], // Crimson
+      ['#134E4A', '#14B8A6'], // Teal
+    ];
+    const [gradFrom, gradTo] = primaryGradients[hash % primaryGradients.length];
     const px = SIZE_PX[size];
+
     return (
-      <img
-        src={fallbackLogo}
-        alt={cleanName}
-        width={px}
-        height={px}
-        className={`${SIZE_CLASSES[size]} block object-contain shrink-0 select-none rounded-full`}
-        loading="lazy"
-        decoding="async"
-      />
+      <div
+        className={`${SIZE_CLASSES[size]} shrink-0 select-none inline-flex items-center justify-center`}
+        title={cleanName}
+        style={{ width: px, height: px }}
+      >
+        <svg viewBox="0 0 64 64" className="w-full h-full drop-shadow-sm" fill="none">
+          <defs>
+            <linearGradient id={`crest-g-${hash}`} x1="0" y1="0" x2="0" y2="1">
+              <stop offset="0%" stopColor={color && color.startsWith('#') ? color : gradFrom} />
+              <stop offset="100%" stopColor={gradTo} />
+            </linearGradient>
+          </defs>
+          <path
+            d="M 12 6 C 24 6, 32 4, 32 4 C 32 4, 40 6, 52 6 C 54 22, 52 44, 32 60 C 12 44, 10 22, 12 6 Z"
+            fill={`url(#crest-g-${hash})`}
+            stroke="#94A3B8"
+            strokeWidth="1.5"
+          />
+          <path
+            d="M 15 9 C 25 9, 32 7.5, 32 7.5 C 32 7.5, 39 9, 49 9 C 50.5 22, 48.5 40, 32 54 C 15.5 40, 13.5 22, 15 9 Z"
+            fill="none"
+            stroke="rgba(255,255,255,0.25)"
+            strokeWidth="1"
+          />
+          <text
+            x="32"
+            y={initials.length > 2 ? "37" : "39"}
+            textAnchor="middle"
+            fill="#FFFFFF"
+            fontSize={initials.length > 2 ? "17" : "21"}
+            fontWeight="800"
+            fontFamily="system-ui, -apple-system, sans-serif"
+            letterSpacing="-0.5px"
+          >
+            {initials}
+          </text>
+        </svg>
+      </div>
     );
   }
 

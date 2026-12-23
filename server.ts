@@ -276,6 +276,16 @@ function parseLeagueFromEvent(event: Record<string, any>): { leagueId: string; s
   const seasonSlug = String(event?.season?.slug || '');
   const venueCountry = String(event?.competitions?.[0]?.venue?.address?.country || '');
 
+  if (event?.league?.name) {
+    return {
+      leagueId: String(event.league.id || leagueId),
+      slug: String(event.league.slug || `league.${leagueId}`),
+      name: String(event.league.name),
+      country: venueCountry || 'Saudi Arabia / World',
+      roundName: prettifyRound(seasonSlug),
+    };
+  }
+
   const cached = leagueMetaCache.get(leagueId);
   if (cached) {
     return {
@@ -467,7 +477,7 @@ function normalizeEvent(event: Record<string, any>) {
       abbreviation: String(c?.team?.abbreviation || 'TBD').slice(0, 5),
       logo: logoUrl,
       color: /^[0-9a-fA-F]{6}$/.test(String(c?.team?.color || '')) ? `#${c.team.color}` : '#2563EB',
-      score: Number.parseInt(String(c?.score ?? '0'), 10) || 0,
+      score: Number.parseInt(String(typeof c?.score === 'object' && c?.score !== null ? (c.score.displayValue ?? c.score.value ?? '0') : (c?.score ?? '0')), 10) || 0,
       form: String(c?.form || '').toUpperCase().replace(/[^WDL]/g, '').slice(-5),
       record: String(c?.records?.[0]?.summary || ''),
       firstHalfScore: parseFirstHalf(c),
@@ -587,6 +597,9 @@ async function startServer() {
     'sofascore.com',
     'sofascore.app',
     'upload.wikimedia.org',
+    'ui-avatars.com',
+    'api-sports.io',
+    'fotmob.com',
   ]);
   const ALLOWED_LOGO_SUFFIXES = [
     '.espncdn.com',
@@ -594,6 +607,8 @@ async function startServer() {
     '.football-data.org',
     '.sofascore.com',
     '.sofascore.app',
+    '.api-sports.io',
+    '.fotmob.com',
   ];
 
   function isAllowedLogoHost(hostname: string): boolean {
@@ -3186,6 +3201,72 @@ Keep playerProps between 0 and 6 entries, strictly real CURRENT uninjured player
 
   const matchSearchCache = new Map<string, CacheEntry<{ matches: Array<Record<string, any>>; googleGrounded: boolean }>>();
 
+  function normalizeEspnScheduleEvent(ev: Record<string, any>) {
+    const comp = ev?.competitions?.[0] || {};
+    const competitors: Record<string, any>[] = Array.isArray(comp.competitors) ? comp.competitors : [];
+    const homeRaw = competitors.find((c) => c.homeAway === 'home') || competitors[0] || {};
+    const awayRaw = competitors.find((c) => c.homeAway === 'away') || competitors[1] || {};
+    const statusObj = comp.status || ev.status || {};
+    const statusType = statusObj.type || {};
+    const rawState = String(statusType.state || 'pre');
+    const state: 'pre' | 'in' | 'post' = rawState === 'in' ? 'in' : rawState === 'post' ? 'post' : 'pre';
+
+    const parseScore = (val: unknown): number => {
+      if (typeof val === 'number' && Number.isFinite(val)) return val;
+      if (val && typeof val === 'object' && val !== null) {
+        if ('displayValue' in val && (val as any).displayValue !== undefined) {
+          return Number.parseInt(String((val as any).displayValue), 10) || 0;
+        }
+        if ('value' in val && (val as any).value !== undefined) {
+          return Number((val as any).value) || 0;
+        }
+      }
+      return Number.parseInt(String(val ?? '0'), 10) || 0;
+    };
+
+    const mapTeam = (c: Record<string, any>) => ({
+      id: String(c?.team?.id || ''),
+      name: String(c?.team?.displayName || c?.team?.name || 'TBD'),
+      shortName: String(c?.team?.shortDisplayName || c?.team?.displayName || 'TBD'),
+      abbreviation: String(c?.team?.abbreviation || 'TBD').slice(0, 5),
+      logo: parseSafeLogoUrl(c?.team?.logos?.[0]?.href || c?.team?.logo),
+      color: /^[0-9a-fA-F]{6}$/.test(String(c?.team?.color || '')) ? `#${c.team.color}` : '#2563EB',
+      score: parseScore(c?.score),
+      form: '',
+      record: '',
+      firstHalfScore: null,
+    });
+
+    const leagueObj = ev.league || {};
+    const leagueSlug = String(leagueObj.slug || '');
+    const leagueName = String(leagueObj.name || ev.season?.displayName || 'Football');
+    const country = ALLOWED_LEAGUES.get(leagueSlug)?.country || '';
+
+    return {
+      id: String(ev?.id || ''),
+      date: String(ev?.date || ''),
+      name: String(ev?.name || ''),
+      shortName: String(ev?.shortName || ''),
+      leagueId: String(leagueObj.id || ''),
+      leagueSlug,
+      leagueName,
+      country: country || 'Club',
+      roundName: String(ev?.season?.displayName || ''),
+      state,
+      statusName: String(statusType.name || ''),
+      statusDetail: String(statusType.detail || ''),
+      shortDetail: String(statusType.shortDetail || (state === 'pre' ? 'Scheduled' : state === 'post' ? 'FT' : 'LIVE')),
+      displayClock: String(statusObj.displayClock || ''),
+      period: Number(statusObj.period || 0),
+      venue: String(comp.venue?.fullName || ''),
+      broadcast: '',
+      home: mapTeam(homeRaw),
+      away: mapTeam(awayRaw),
+      odds: null,
+      incidents: [],
+    };
+  }
+
   function expandQueryAliases(raw: string): string[] {
     const clean = raw
       .toLowerCase()
@@ -3194,12 +3275,16 @@ Keep playerProps between 0 and 6 entries, strictly real CURRENT uninjured player
       .replace(/\s+/g, ' ')
       .trim();
     const expanded = clean
+      .replace(/\bnassi\b|\bnassr\b|\balnassr\b|\bal-nassr\b/g, 'al nassr')
       .replace(/\bpsg\b/g, 'paris saint-germain')
       .replace(/\bman u\b|\bman utd\b/g, 'manchester united')
       .replace(/\bman city\b/g, 'manchester city')
       .replace(/\bbarca\b/g, 'barcelona')
       .replace(/\binter\b/g, 'internazionale')
-      .replace(/\bnassr\b/g, 'al nassr');
+      .replace(/\bhilal\b|\balhilal\b|\bal-hilal\b/g, 'al hilal')
+      .replace(/\bittihad\b|\balittihad\b|\bal-ittihad\b/g, 'al ittihad')
+      .replace(/\bgamba\b/g, 'gamba osaka')
+      .replace(/\bsanfrecce\b/g, 'sanfrecce hiroshima');
     const tokens = expanded.split(/\s+/).filter((t) => t.length >= 2);
     return Array.from(new Set(tokens));
   }
@@ -3209,10 +3294,11 @@ Keep playerProps between 0 and 6 entries, strictly real CURRENT uninjured player
       .toLowerCase()
       .normalize('NFD')
       .replace(/[\u0300-\u036f]/g, '')
-      .replace(/\bal nassr\b/g, 'al nassr nassr')
-      .replace(/\bnassr\b/g, 'al nassr nassr')
+      .replace(/\bal nassr\b|\bnassr\b|\bnassi\b|\balnassr\b/g, 'al nassr nassr nassi alnassr')
       .replace(/\bmanchester united\b/g, 'manchester united man u man utd')
       .replace(/\bmanchester city\b/g, 'manchester city man city')
+      .replace(/\bgamba osaka\b|\bgamba\b/g, 'gamba osaka gamba')
+      .replace(/\bsanfrecce hiroshima\b|\bsanfrecce\b/g, 'sanfrecce hiroshima sanfrecce')
       .replace(/\bparis saint-germain\b|\bparis sg\b/g, 'paris saint-germain paris sg psg');
     const qClean = rawQ.toLowerCase().trim();
     if (hay.includes(qClean)) return true;
@@ -3228,7 +3314,11 @@ Keep playerProps between 0 and 6 entries, strictly real CURRENT uninjured player
       return matchSideA && matchSideB;
     }
     if (tokens.length === 0) return false;
-    return tokens.some((t) => hay.includes(t)) || tokens.every((t) => hay.includes(t));
+    const sigTokens = tokens.filter((t) => !['al', 'el', 'fc', 'cf', 'sc', 'cd', 'de', 'la', 'the', 'vs'].includes(t));
+    if (sigTokens.length > 0) {
+      return sigTokens.some((t) => hay.includes(t));
+    }
+    return tokens.some((t) => hay.includes(t));
   }
 
   app.get('/api/matches/search', async (req: Request, res: Response) => {
@@ -3254,6 +3344,75 @@ Keep playerProps between 0 and 6 entries, strictly real CURRENT uninjured player
         .split(/\s+(?:vs|v)\s+/i)
         .map((s) => s.trim())
         .filter(Boolean);
+
+      // 0) Direct ESPN Team Search + Team Schedule lookup (covers Al Nassr, Gamba Osaka, Sanfrecce Hiroshima, etc.)
+      const espnTeamSchedulePromise = (async () => {
+        try {
+          const candidates: string[] = [];
+          if (rawQ.trim().length >= 2) candidates.push(rawQ.trim());
+          for (const tok of tokens) {
+            if (tok.length >= 3 && !candidates.includes(tok)) candidates.push(tok);
+          }
+          const primaryQ = candidates[0] || rawQ;
+          const searchUrl = `https://site.web.api.espn.com/apis/search/v2?query=${encodeURIComponent(primaryQ)}&limit=4&type=team`;
+          const sRes = await fetch(searchUrl, {
+            headers: { 'Accept': 'application/json', 'User-Agent': 'CorrectSofa/1.0' },
+            signal: AbortSignal.timeout(3500),
+          });
+          if (!sRes.ok) return [];
+          const sJson = (await sRes.json()) as Record<string, any>;
+          const contents: Record<string, any>[] = sJson.results?.[0]?.contents || [];
+          const teamIds: string[] = [];
+          for (const item of contents) {
+            const uid = String(item?.uid || '');
+            if (item?.sport !== 'soccer' && !uid.startsWith('s:600~')) continue;
+            const matchId = uid.match(/~t:(\d+)/);
+            if (matchId?.[1] && !teamIds.includes(matchId[1])) {
+              teamIds.push(matchId[1]);
+            }
+          }
+          if (teamIds.length === 0) return [];
+
+          const schedules = await Promise.allSettled(
+            teamIds.slice(0, 2).map(async (tId) => {
+              const [upR, pastR] = await Promise.allSettled([
+                fetch(`https://site.api.espn.com/apis/site/v2/sports/soccer/all/teams/${tId}/schedule?fixture=true`, {
+                  headers: { 'Accept': 'application/json', 'User-Agent': 'CorrectSofa/1.0' },
+                  signal: AbortSignal.timeout(4000),
+                }),
+                fetch(`https://site.api.espn.com/apis/site/v2/sports/soccer/all/teams/${tId}/schedule`, {
+                  headers: { 'Accept': 'application/json', 'User-Agent': 'CorrectSofa/1.0' },
+                  signal: AbortSignal.timeout(4000),
+                }),
+              ]);
+              const evs: Record<string, any>[] = [];
+              if (upR.status === 'fulfilled' && upR.value.ok) {
+                const j = (await upR.value.json()) as Record<string, any>;
+                if (Array.isArray(j?.events)) evs.push(...j.events);
+              }
+              if (pastR.status === 'fulfilled' && pastR.value.ok) {
+                const j = (await pastR.value.json()) as Record<string, any>;
+                if (Array.isArray(j?.events)) evs.push(...j.events);
+              }
+              return evs.map(normalizeEspnScheduleEvent).filter((m) => m && m.id);
+            })
+          );
+
+          const out: Array<Record<string, any>> = [];
+          for (const res of schedules) {
+            if (res.status === 'fulfilled') {
+              for (const m of res.value) {
+                if (matchMatchesTokens(m, rawQ, tokens)) {
+                  out.push(m);
+                }
+              }
+            }
+          }
+          return out;
+        } catch {
+          return [];
+        }
+      })();
 
       // 1) Multi-date ESPN scoreboard sweep (-3 days .. +2 days)
       const espnSweepPromise = (async () => {
@@ -3451,15 +3610,16 @@ Use state "in" for live matches, "post" for finished matches, "pre" for upcoming
         }
       })();
 
-      const [espnHits, tsdbHits, googleHits] = await Promise.all([
+      const [espnTeamHits, espnHits, tsdbHits, googleHits] = await Promise.all([
+        espnTeamSchedulePromise,
         espnSweepPromise,
         tsdbSearchPromise,
         googleMatchSearchPromise,
       ]);
 
-      // Deduplicate keeping highest-priority source (ESPN > TheSportsDB > Google Grounding)
+      // Deduplicate keeping highest-priority source (ESPN Team Schedules > ESPN Multi-date > TheSportsDB > Google Grounding)
       const mergedMap = new Map<string, Record<string, any>>();
-      for (const m of [...espnHits, ...tsdbHits, ...googleHits.items]) {
+      for (const m of [...espnTeamHits, ...espnHits, ...tsdbHits, ...googleHits.items]) {
         if (!m) continue;
         const k = buildMatchDedupeKey(String(m.home?.name || ''), String(m.away?.name || ''), String(m.date || ''));
         if (!mergedMap.has(k)) {
@@ -3469,6 +3629,9 @@ Use state "in" for live matches, "post" for finished matches, "pre" for upcoming
           const curr = mergedMap.get(k)!;
           if (curr.state !== 'in' && m.state === 'in') {
             mergedMap.set(k, m);
+          } else if (!curr.home?.logo && m.home?.logo) {
+            curr.home.logo = m.home.logo;
+            if (!curr.away?.logo && m.away?.logo) curr.away.logo = m.away.logo;
           }
         }
       }
@@ -3597,69 +3760,7 @@ Use state "in" for live matches, "post" for finished matches, "pre" for upcoming
       const upJson = upcomingRes.ok ? ((await upcomingRes.json()) as Record<string, any>) : {};
       const pastJson = pastRes.ok ? ((await pastRes.json()) as Record<string, any>) : {};
 
-      const normalizeScheduleEvent = (ev: Record<string, any>) => {
-        const comp = ev?.competitions?.[0] || {};
-        const competitors: Record<string, any>[] = Array.isArray(comp.competitors) ? comp.competitors : [];
-        const homeRaw = competitors.find((c) => c.homeAway === 'home') || competitors[0] || {};
-        const awayRaw = competitors.find((c) => c.homeAway === 'away') || competitors[1] || {};
-        const statusObj = comp.status || ev.status || {};
-        const statusType = statusObj.type || {};
-        const rawState = String(statusType.state || 'pre');
-        const state: 'pre' | 'in' | 'post' = rawState === 'in' ? 'in' : rawState === 'post' ? 'post' : 'pre';
-
-        const parseScore = (val: unknown): number => {
-          if (typeof val === 'number' && Number.isFinite(val)) return val;
-          if (val && typeof val === 'object' && 'value' in val) {
-            return Number((val as { value: unknown }).value) || 0;
-          }
-          if (val && typeof val === 'object' && 'displayValue' in val) {
-            return Number.parseInt(String((val as { displayValue: unknown }).displayValue), 10) || 0;
-          }
-          return Number.parseInt(String(val ?? '0'), 10) || 0;
-        };
-
-        const mapTeam = (c: Record<string, any>) => ({
-          id: String(c?.team?.id || ''),
-          name: String(c?.team?.displayName || c?.team?.name || 'TBD'),
-          shortName: String(c?.team?.shortDisplayName || c?.team?.displayName || 'TBD'),
-          abbreviation: String(c?.team?.abbreviation || 'TBD').slice(0, 5),
-          logo: parseSafeLogoUrl(c?.team?.logos?.[0]?.href || c?.team?.logo),
-          color: /^[0-9a-fA-F]{6}$/.test(String(c?.team?.color || '')) ? `#${c.team.color}` : '#2563EB',
-          score: parseScore(c?.score),
-          form: '',
-          record: '',
-          firstHalfScore: null,
-        });
-
-        const leagueObj = ev.league || {};
-        const leagueSlug = String(leagueObj.slug || '');
-        const leagueName = String(leagueObj.name || ev.season?.displayName || 'Football');
-        const country = ALLOWED_LEAGUES.get(leagueSlug)?.country || '';
-
-        return {
-          id: String(ev?.id || ''),
-          date: String(ev?.date || ''),
-          name: String(ev?.name || ''),
-          shortName: String(ev?.shortName || ''),
-          leagueId: String(leagueObj.id || ''),
-          leagueSlug,
-          leagueName,
-          country: country || 'Club',
-          roundName: String(ev?.season?.displayName || ''),
-          state,
-          statusName: String(statusType.name || ''),
-          statusDetail: String(statusType.detail || ''),
-          shortDetail: String(statusType.shortDetail || (state === 'pre' ? 'Scheduled' : state === 'post' ? 'FT' : 'LIVE')),
-          displayClock: String(statusObj.displayClock || ''),
-          period: Number(statusObj.period || 0),
-          venue: String(comp.venue?.fullName || ''),
-          broadcast: '',
-          home: mapTeam(homeRaw),
-          away: mapTeam(awayRaw),
-          odds: null,
-          incidents: [],
-        };
-      };
+      const normalizeScheduleEvent = normalizeEspnScheduleEvent;
 
       const rawPast = Array.isArray(pastJson.events) ? pastJson.events : [];
       const rawUp = Array.isArray(upJson.events) ? upJson.events : [];
