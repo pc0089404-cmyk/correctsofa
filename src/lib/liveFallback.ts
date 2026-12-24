@@ -34,14 +34,19 @@ const ESPN_LEAGUE_NAME_MAP: Record<string, { slug: string; name: string; country
 function parseSafeLogo(raw: unknown): string {
   if (typeof raw !== 'string') return '';
   const trimmed = raw.trim();
-  if (!trimmed) return '';
+  if (!trimmed || trimmed.includes('ui-avatars.com')) return '';
   try {
     const u = new URL(trimmed);
     if (u.protocol === 'http:') {
       u.protocol = 'https:';
-      return u.toString();
     }
-    return u.protocol === 'https:' ? u.toString() : '';
+    if (u.protocol !== 'https:') return '';
+    if (u.searchParams.has('utm_source') || u.searchParams.has('utm_campaign') || u.searchParams.has('utm_content')) {
+      u.searchParams.delete('utm_source');
+      u.searchParams.delete('utm_campaign');
+      u.searchParams.delete('utm_content');
+    }
+    return u.toString();
   } catch {
     return '';
   }
@@ -249,12 +254,14 @@ async function enrichMissingMatchLogos(list: MatchItem[], maxResolve = 45): Prom
   if (!list.length) return list;
   const missingNames = new Set<string>();
   for (const m of list) {
-    if (!m.home.logo && m.home.name) {
+    if ((!m.home.logo || m.home.logo.includes('ui-avatars.com')) && m.home.name && m.home.name !== 'TBD') {
+      if (m.home.logo.includes('ui-avatars.com')) m.home.logo = '';
       const cached = getCachedClientLogo(m.home.name);
       if (cached.hit && cached.url) m.home.logo = cached.url;
       else if (!cached.hit && missingNames.size < maxResolve) missingNames.add(m.home.name);
     }
-    if (!m.away.logo && m.away.name) {
+    if ((!m.away.logo || m.away.logo.includes('ui-avatars.com')) && m.away.name && m.away.name !== 'TBD') {
+      if (m.away.logo.includes('ui-avatars.com')) m.away.logo = '';
       const cached = getCachedClientLogo(m.away.name);
       if (cached.hit && cached.url) m.away.logo = cached.url;
       else if (!cached.hit && missingNames.size < maxResolve) missingNames.add(m.away.name);
@@ -264,29 +271,20 @@ async function enrichMissingMatchLogos(list: MatchItem[], maxResolve = 45): Prom
   if (missingNames.size > 0) {
     const names = Array.from(missingNames);
     const task = (async () => {
-      for (let i = 0; i < names.length; i += 10) {
-        await Promise.allSettled(names.slice(i, i + 10).map((nm) => resolveClientTeamLogo(nm)));
+      for (let i = 0; i < names.length; i += 12) {
+        await Promise.allSettled(names.slice(i, i + 12).map((nm) => resolveClientTeamLogo(nm)));
       }
     })();
-    await Promise.race([task, new Promise((r) => window.setTimeout(r, 1900))]);
+    await Promise.race([task, new Promise((r) => window.setTimeout(r, 2200))]);
     for (const m of list) {
       if (!m.home.logo && m.home.name) {
         const c = getCachedClientLogo(m.home.name);
-        m.home.logo = c.url || `https://ui-avatars.com/api/?name=${encodeURIComponent(m.home.name)}&background=0F172A&color=38BDF8&bold=true&size=128`;
+        if (c.url) m.home.logo = c.url;
       }
       if (!m.away.logo && m.away.name) {
         const c = getCachedClientLogo(m.away.name);
-        m.away.logo = c.url || `https://ui-avatars.com/api/?name=${encodeURIComponent(m.away.name)}&background=0F172A&color=38BDF8&bold=true&size=128`;
+        if (c.url) m.away.logo = c.url;
       }
-    }
-  }
-
-  for (const m of list) {
-    if (!m.home.logo && m.home.name) {
-      m.home.logo = `https://ui-avatars.com/api/?name=${encodeURIComponent(m.home.name)}&background=0F172A&color=38BDF8&bold=true&size=128`;
-    }
-    if (!m.away.logo && m.away.name) {
-      m.away.logo = `https://ui-avatars.com/api/?name=${encodeURIComponent(m.away.name)}&background=0F172A&color=38BDF8&bold=true&size=128`;
     }
   }
 
@@ -1008,7 +1006,7 @@ export async function fetchLeagueMatchesWithFallback(
     );
     if (!res.ok || !res.data) return { matches: [], error: `Could not load ${name} fixtures.` };
     const list = safeNormalizeEvents(Array.isArray(res.data.events) ? res.data.events : [], { slug, name, country: '' });
-    return { matches: sortMatchesList(list) };
+    return { matches: await enrichMissingMatchLogos(sortMatchesList(list), 40) };
   } catch {
     return { matches: [], error: `Unable to reach ${name} schedule.` };
   }
@@ -1018,25 +1016,83 @@ export async function fetchSearchWithFallback(q: string): Promise<TeamSearchResu
   const serverRes = await safeFetchJson<{ teams?: TeamSearchResult[] }>(
     `/api/search?q=${encodeURIComponent(q)}`,
     undefined,
-    5500
+    6000
   );
   if (serverRes.isJson && serverRes.ok && Array.isArray(serverRes.data?.teams)) {
     return serverRes.data.teams;
   }
 
   try {
-    const res = await simpleCorsJsonGet<{ items?: Record<string, any>[] }>(
-      `https://site.api.espn.com/apis/common/v3/search?query=${encodeURIComponent(q)}&limit=12&type=team&sport=soccer`,
-      8000
-    );
-    if (!res.ok || !res.data) return [];
-    return (Array.isArray(res.data.items) ? res.data.items : []).map((item) => ({
-      id: String(item.id || ''),
-      name: String(item.displayName || item.name || ''),
-      subtitle: String(item.league || 'Football Club'),
-      leagueSlug: String(item.defaultLeagueSlug || ''),
-      logo: parseSafeLogo(item.logos?.[0]?.href || item.logo),
-    })).filter((t) => t.id && t.name);
+    const expanded = parseSearchTokensClient(q).join(' ').trim();
+    const queries = Array.from(new Set([q.trim(), expanded].filter((s) => s.length >= 2))).slice(0, 2);
+    const seen = new Set<string>();
+    const teams: TeamSearchResult[] = [];
+
+    const jobs = queries.flatMap((sq) => [
+      simpleCorsJsonGet<{ items?: Record<string, any>[] }>(
+        `https://site.api.espn.com/apis/common/v3/search?query=${encodeURIComponent(sq)}&limit=12&type=team&sport=soccer`,
+        6500
+      ).then((res) => {
+        if (!res.ok || !res.data) return;
+        for (const item of Array.isArray(res.data.items) ? res.data.items : []) {
+          const id = String(item.id || '').trim();
+          const name = String(item.displayName || item.name || '').trim();
+          if (!id || !name || seen.has(id)) continue;
+          seen.add(id);
+          teams.push({
+            id,
+            name,
+            subtitle: String(item.league || 'Football Club'),
+            leagueSlug: String(item.defaultLeagueSlug || 'all'),
+            logo: parseSafeLogo(item.image?.default || item.logos?.[0]?.href || item.logo),
+          });
+        }
+      }),
+      simpleCorsJsonGet<Record<string, any>>(
+        `https://site.web.api.espn.com/apis/search/v2?query=${encodeURIComponent(sq)}&limit=14&type=team`,
+        6500
+      ).then((res) => {
+        if (!res.ok || !res.data) return;
+        const contents: Record<string, any>[] = Array.isArray(res.data?.results?.[0]?.contents)
+          ? res.data.results[0].contents
+          : [];
+        for (const item of contents) {
+          const uid = String(item?.uid || '');
+          if (item?.sport !== 'soccer' && !uid.startsWith('s:600~')) continue;
+          const matchId = uid.match(/~t:(\d+)/);
+          const id = matchId ? matchId[1] : '';
+          const name = String(item?.displayName || '').trim();
+          if (!id || !name || seen.has(id)) continue;
+          seen.add(id);
+          teams.push({
+            id,
+            name,
+            subtitle: String(item?.subtitle || 'Football Club'),
+            leagueSlug: String(item?.defaultLeagueSlug || 'all'),
+            logo: parseSafeLogo(item?.image?.default),
+          });
+        }
+      }),
+    ]);
+
+    await Promise.allSettled(jobs);
+    teams.sort((a, b) => (a.leagueSlug.includes('.w.') ? 1 : 0) - (b.leagueSlug.includes('.w.') ? 1 : 0));
+    const top = teams.slice(0, 12);
+
+    // Resolve any missing club logo in parallel (ESPN / TSDB / Wikipedia)
+    const missing = top.filter((t) => !t.logo && t.name);
+    if (missing.length > 0) {
+      await Promise.race([
+        Promise.allSettled(
+          missing.map(async (t) => {
+            const url = await resolveClientTeamLogo(t.name);
+            if (url) t.logo = url;
+          })
+        ),
+        new Promise((r) => window.setTimeout(r, 1800)),
+      ]);
+    }
+    return top;
   } catch {
     return [];
   }
@@ -1172,28 +1228,47 @@ export async function fetchUniversalMatchSearchWithFallback(
       )
     );
   } else {
-    // Direct club schedule search for standalone APK mode (e.g. Al Nassr, Gamba Osaka)
+    // Direct club schedule search for standalone APK mode (both ESPN search endpoints + alias expansion)
     tasks.push(
       (async () => {
         try {
-          const teamSearchQ = tokens[0] || q;
-          const res = await simpleCorsJsonGet<Record<string, any>>(
-            `https://site.web.api.espn.com/apis/search/v2?query=${encodeURIComponent(teamSearchQ)}&limit=3&type=team`,
-            4000
-          );
-          if (!res.ok || !res.data) return [];
-          const contents: Record<string, any>[] = Array.isArray(res.data?.results?.[0]?.contents)
-            ? res.data.results[0].contents
-            : [];
+          const expandedPhrase = tokens.join(' ').trim();
+          const querySet = Array.from(new Set([q.trim(), expandedPhrase].filter((s) => s.length >= 2))).slice(0, 2);
           const teamIds: string[] = [];
-          for (const item of contents) {
-            const uid = String(item?.uid || '');
-            if (item?.sport !== 'soccer' && !uid.startsWith('s:600~')) continue;
-            const matchId = uid.match(/~t:(\d+)/);
-            if (matchId?.[1] && !teamIds.includes(matchId[1])) teamIds.push(matchId[1]);
-          }
+          const addTeamId = (id: string) => {
+            if (id && /^\d{1,12}$/.test(id) && !teamIds.includes(id)) teamIds.push(id);
+          };
+
+          const searchJobs = querySet.flatMap((sq) => [
+            simpleCorsJsonGet<Record<string, any>>(
+              `https://site.web.api.espn.com/apis/search/v2?query=${encodeURIComponent(sq)}&limit=5&type=team`,
+              4000
+            ).then((res) => {
+              if (!res.ok || !res.data) return;
+              const contents: Record<string, any>[] = Array.isArray(res.data?.results?.[0]?.contents)
+                ? res.data.results[0].contents
+                : [];
+              for (const item of contents) {
+                const uid = String(item?.uid || '');
+                if (item?.sport !== 'soccer' && !uid.startsWith('s:600~')) continue;
+                const matchId = uid.match(/~t:(\d+)/);
+                if (matchId?.[1]) addTeamId(matchId[1]);
+              }
+            }),
+            simpleCorsJsonGet<{ items?: Record<string, any>[] }>(
+              `https://site.api.espn.com/apis/common/v3/search?query=${encodeURIComponent(sq)}&limit=5&type=team&sport=soccer`,
+              4000
+            ).then((res) => {
+              if (!res.ok || !res.data) return;
+              for (const item of Array.isArray(res.data.items) ? res.data.items : []) {
+                addTeamId(String(item?.id || ''));
+              }
+            }),
+          ]);
+          await Promise.allSettled(searchJobs);
           if (teamIds.length === 0) return [];
-          const subTasks = teamIds.slice(0, 2).map(async (tId) => {
+
+          const subTasks = teamIds.slice(0, 3).map(async (tId) => {
             const [upR, pastR] = await Promise.allSettled([
               simpleCorsJsonGet<{ events?: Record<string, any>[] }>(
                 `https://site.api.espn.com/apis/site/v2/sports/soccer/all/teams/${tId}/schedule?fixture=true`,
@@ -1284,6 +1359,10 @@ export async function fetchTeamScheduleWithFallback(teamId: string): Promise<Tea
       .filter((m: MatchItem) => m.id && m.state !== 'post')
       .slice(0, 15);
     const tm = upJson.team || pastJson.team || {};
+    const teamLogo =
+      parseSafeLogo(tm.logo || tm.logos?.[0]?.href) ||
+      (await resolveClientTeamLogo(String(tm.displayName || tm.name || '')));
+    await enrichMissingMatchLogos([...upcoming, ...recent], 36);
     return {
       team: {
         id: teamId,
@@ -1291,7 +1370,7 @@ export async function fetchTeamScheduleWithFallback(teamId: string): Promise<Tea
         abbreviation: String(tm.abbreviation || '').slice(0, 5),
         leagueName: String(tm.defaultLeague?.name || upcoming[0]?.leagueName || 'Football'),
         leagueSlug: String(tm.defaultLeague?.slug || ''),
-        logo: parseSafeLogo(tm.logo || tm.logos?.[0]?.href),
+        logo: teamLogo,
         color: /^[0-9a-fA-F]{6}$/.test(String(tm.color || '')) ? `#${tm.color}` : '#2563EB',
         record: String(tm.recordSummary || ''),
         standingSummary: String(tm.standingSummary || ''),

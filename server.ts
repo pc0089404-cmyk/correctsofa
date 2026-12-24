@@ -30,6 +30,7 @@ const DATA_DIR = path.resolve(__dirname, '.data');
 const USERS_FILE = path.join(DATA_DIR, 'users.json');
 const SLIPS_FILE = path.join(DATA_DIR, 'slips.json');
 const FAVORITES_FILE = path.join(DATA_DIR, 'favorites.json');
+const LOGO_CACHE_FILE = path.join(DATA_DIR, 'logo-cache.json');
 const SECRET_FILE = path.join(DATA_DIR, '.session_secret');
 
 if (!fs.existsSync(DATA_DIR)) {
@@ -130,12 +131,31 @@ const ALLOWED_LEAGUES = new Map<string, { name: string; country: string }>([
   ['tur.1', { name: 'Süper Lig', country: 'Turkey' }],
   ['ksa.1', { name: 'Saudi Pro League', country: 'Saudi Arabia' }],
   ['bel.1', { name: 'Belgian Pro League', country: 'Belgium' }],
+  ['gre.1', { name: 'Super League Greece', country: 'Greece' }],
+  ['aut.1', { name: 'Austrian Bundesliga', country: 'Austria' }],
+  ['sui.1', { name: 'Swiss Super League', country: 'Switzerland' }],
+  ['den.1', { name: 'Danish Superliga', country: 'Denmark' }],
+  ['swe.1', { name: 'Allsvenskan', country: 'Sweden' }],
+  ['nor.1', { name: 'Eliteserien', country: 'Norway' }],
+  ['rus.1', { name: 'Russian Premier League', country: 'Russia' }],
   ['usa.1', { name: 'MLS', country: 'USA' }],
   ['mex.1', { name: 'Liga MX', country: 'Mexico' }],
   ['bra.1', { name: 'Brasileirão', country: 'Brazil' }],
   ['arg.1', { name: 'Liga Profesional', country: 'Argentina' }],
+  ['col.1', { name: 'Categoría Primera A', country: 'Colombia' }],
+  ['chi.1', { name: 'Campeonato Nacional', country: 'Chile' }],
+  ['uru.1', { name: 'Primera División', country: 'Uruguay' }],
+  ['jpn.1', { name: 'J1 League', country: 'Japan' }],
+  ['chn.1', { name: 'Chinese Super League', country: 'China' }],
+  ['aus.1', { name: 'A-League Men', country: 'Australia' }],
   ['ind.1', { name: 'Indian Super League', country: 'India' }],
   ['rsa.1', { name: 'South African Premiership', country: 'South Africa' }],
+  ['afc.champions', { name: 'AFC Champions League', country: 'Asia' }],
+  ['caf.champions', { name: 'CAF Champions League', country: 'Africa' }],
+  ['conmebol.libertadores', { name: 'Copa Libertadores', country: 'South America' }],
+  ['conmebol.sudamericana', { name: 'Copa Sudamericana', country: 'South America' }],
+  ['concacaf.champions', { name: 'CONCACAF Champions Cup', country: 'North America' }],
+  ['fifa.world', { name: 'FIFA World Cup', country: 'World' }],
 ]);
 
 // Known ESPN numeric league IDs (from event.uid "s:600~l:XXXX~e:...")
@@ -360,15 +380,18 @@ function parseSafeLogoUrl(raw: unknown): string {
     const parsed = new URL(trimmed);
     if (parsed.protocol === 'http:') {
       parsed.protocol = 'https:';
-      return parsed.toString();
     }
-    if (parsed.protocol === 'https:') {
-      return parsed.toString();
+    if (parsed.protocol !== 'https:') return '';
+    // Strip tracking params (e.g. Wikipedia REST utm_source) for consistent caching
+    if (parsed.searchParams.has('utm_source') || parsed.searchParams.has('utm_campaign') || parsed.searchParams.has('utm_content')) {
+      parsed.searchParams.delete('utm_source');
+      parsed.searchParams.delete('utm_campaign');
+      parsed.searchParams.delete('utm_content');
     }
+    return parsed.toString();
   } catch {
     return '';
   }
-  return '';
 }
 
 function normalizeEvent(event: Record<string, any>) {
@@ -590,25 +613,74 @@ async function startServer() {
   const externalLogoCache = new Map<string, { logo: string; expiresAt: number }>();
   const externalLogoInFlight = new Map<string, Promise<string>>();
   const proxyLogoCache = new Map<string, { buf: Buffer; contentType: string; expiresAt: number }>();
+  let tsdbCooldownUntil = 0;
+  let logoCacheSaveTimer: NodeJS.Timeout | null = null;
+  const LOGO_USER_AGENT = 'CorrectSofa/1.0 (https://correctsofa.app; football scores)';
+
+  // Hydrate persistent verified club logos on startup so restarts never wipe logos
+  try {
+    const savedLogos = readJsonFile<Record<string, string>>(LOGO_CACHE_FILE, {});
+    const now = Date.now();
+    for (const [k, v] of Object.entries(savedLogos)) {
+      if (k && typeof v === 'string' && v.startsWith('https://')) {
+        externalLogoCache.set(k, { logo: v, expiresAt: now + 7 * 24 * 60 * 60_000 });
+      }
+    }
+  } catch {
+    // ignore corrupt cache file
+  }
+
+  function persistExternalLogoCacheSoon() {
+    if (logoCacheSaveTimer) return;
+    logoCacheSaveTimer = setTimeout(() => {
+      logoCacheSaveTimer = null;
+      try {
+        const out: Record<string, string> = {};
+        const entries = Array.from(externalLogoCache.entries()).filter(([, v]) => v.logo && v.logo.startsWith('https://'));
+        for (const [k, v] of entries.slice(-2500)) {
+          out[k] = v.logo;
+        }
+        writeJsonFile(LOGO_CACHE_FILE, out);
+      } catch {
+        // ignore disk write errors
+      }
+    }, 1500);
+  }
+
+  function saveResolvedLogo(key: string, url: string) {
+    if (!key || !url || url.includes('ui-avatars.com')) return;
+    externalLogoCache.set(key, { logo: url, expiresAt: Date.now() + 7 * 24 * 60 * 60_000 });
+    persistExternalLogoCacheSoon();
+  }
+
   const ALLOWED_LOGO_EXACT_HOSTS = new Set([
     'espncdn.com',
+    'espn.com',
     'thesportsdb.com',
     'football-data.org',
     'sofascore.com',
     'sofascore.app',
     'upload.wikimedia.org',
+    'thumb.wikimedia.org',
+    'wikimedia.org',
+    'wikipedia.org',
     'ui-avatars.com',
     'api-sports.io',
     'fotmob.com',
+    'gstatic.com',
   ]);
   const ALLOWED_LOGO_SUFFIXES = [
     '.espncdn.com',
+    '.espn.com',
     '.thesportsdb.com',
     '.football-data.org',
     '.sofascore.com',
     '.sofascore.app',
+    '.wikimedia.org',
+    '.wikipedia.org',
     '.api-sports.io',
     '.fotmob.com',
+    '.gstatic.com',
   ];
 
   function isAllowedLogoHost(hostname: string): boolean {
@@ -672,57 +744,113 @@ async function startServer() {
     return qTokens.length > 0 ? Math.round((hits / qTokens.length) * 70) : 0;
   }
 
-  async function resolveExternalTeamLogo(rawName: string): Promise<string> {
+  async function resolveWikipediaClubLogo(rawName: string, excludeUrl = ''): Promise<string> {
+    const clean = rawName.normalize('NFD').replace(/[\u0300-\u036f]/g, '').trim();
+    const compact = normalizeClubSearchKey(rawName);
+    if (!clean && !compact) return '';
+
+    const isGoodClubSummary = (sj: Record<string, any>): boolean => {
+      const thumb = String(sj?.thumbnail?.source || '');
+      if (!thumb) return false;
+      const title = String(sj?.title || '').toLowerCase();
+      const desc = String(sj?.description || '').toLowerCase();
+      const extract = String(sj?.extract || '').toLowerCase().slice(0, 260);
+      if (/\b(season|stadium|ground|arena|manager|coach|footballer|player|defunct|list of)\b/.test(title)) return false;
+      if (/\b(town|city|village|municipality|commune|district|borough|parish|suburb|footballer|politician|actor|river)\b/.test(desc) && !/\b(football|soccer|club|team)\b/.test(desc)) return false;
+      const combined = `${desc} ${extract}`;
+      return /\b(football|soccer|f\.?c\.?|a\.?f\.?c\.?|s\.?c\.?|c\.?f\.?|association football|club|league|équipe|équipes|fútbol|futebol|fussball)\b/.test(combined);
+    };
+
+    const tryLangWiki = async (lang: 'en' | 'fr' | 'es', queries: string[]): Promise<string> => {
+      for (const q of queries) {
+        if (!q || q.length < 2) continue;
+        try {
+          const osUrl = `https://${lang}.wikipedia.org/w/api.php?action=opensearch&search=${encodeURIComponent(q)}&limit=4&namespace=0&format=json`;
+          const osRes = await fetch(osUrl, {
+            headers: { 'User-Agent': LOGO_USER_AGENT, Accept: 'application/json' },
+            signal: AbortSignal.timeout(2600),
+          });
+          if (!osRes.ok) continue;
+          const osJson = (await osRes.json()) as unknown[];
+          const titles: string[] = Array.isArray(osJson?.[1]) ? (osJson[1] as string[]) : [];
+          if (titles.length === 0) continue;
+
+          // Prioritize explicit football club pages over towns/players
+          const ranked = [...titles].sort((a, b) => {
+            const rank = (t: string) => {
+              const tl = t.toLowerCase();
+              if (/\b(season|stadium|list of|manager|women|youth|reserve|u\d\d|academy)\b/.test(tl)) return 5;
+              if (/\b(f\.?c\.?|a\.?f\.?c\.?|s\.?c\.?|c\.?f\.?|f\.?k\.?|a\.?s\.?|u\.?s\.?|r\.?c\.?|club|united|city|rovers|athletic|wanderers|harriers|mariners|sporting|albion)\b/.test(tl)) return 0;
+              return 2;
+            };
+            return rank(a) - rank(b);
+          });
+
+          for (const title of ranked.slice(0, 2)) {
+            if (scoreLogoCandidate(clean, title) < 35) continue;
+            const sumUrl = `https://${lang}.wikipedia.org/api/rest_v1/page/summary/${encodeURIComponent(title.replace(/ /g, '_'))}`;
+            const sr = await fetch(sumUrl, {
+              headers: { 'User-Agent': LOGO_USER_AGENT, Accept: 'application/json' },
+              signal: AbortSignal.timeout(2400),
+            });
+            if (!sr.ok) continue;
+            const sj = (await sr.json()) as Record<string, any>;
+            if (!isGoodClubSummary(sj)) continue;
+            const url = parseSafeLogoUrl(sj?.thumbnail?.source || '');
+            if (url && url !== excludeUrl && isAllowedLogoHost(new URL(url).hostname)) {
+              return url;
+            }
+          }
+        } catch {
+          // continue next query
+        }
+      }
+      return '';
+    };
+
+    const hasClubSuffix = /\b(f\.?c\.?|a\.?f\.?c\.?|s\.?c\.?|c\.?f\.?|f\.?k\.?|club|united|city|rovers|athletic|wanderers|harriers|mariners)\b/i.test(clean);
+    const enQueries = hasClubSuffix
+      ? [clean, compact]
+      : [`${compact} F.C.`, `${clean} FC`, clean];
+    const enHit = await tryLangWiki('en', Array.from(new Set(enQueries)));
+    if (enHit) return enHit;
+
+    // Secondary fallback for European/French/Latin clubs missing on English Wikipedia
+    const frHit = await tryLangWiki('fr', [clean]);
+    if (frHit) return frHit;
+    return tryLangWiki('es', [clean]);
+  }
+
+  async function resolveExternalTeamLogo(rawName: string, excludeUrl = ''): Promise<string> {
     const key = (rawName || '').trim().toLowerCase();
     if (!key || key === 'tbd' || key.length < 2) return '';
+
+    const normalizedExclude = parseSafeLogoUrl(excludeUrl);
     const cached = externalLogoCache.get(key);
-    if (cached && cached.expiresAt > Date.now()) return cached.logo;
-    const inflight = externalLogoInFlight.get(key);
+    if (cached && cached.expiresAt > Date.now()) {
+      if (!normalizedExclude || cached.logo !== normalizedExclude) {
+        return cached.logo;
+      }
+    }
+
+    const jobKey = normalizedExclude ? `${key}::excl::${normalizedExclude}` : key;
+    const inflight = externalLogoInFlight.get(jobKey);
     if (inflight) return inflight;
 
     const job = (async () => {
       try {
         const stripped = rawName.normalize('NFD').replace(/[\u0300-\u036f]/g, '').trim();
         const compact = normalizeClubSearchKey(rawName);
-        const queries = Array.from(new Set([stripped, compact].filter((q) => q.length >= 2)));
+        const queries = Array.from(new Set([compact, stripped].filter((q) => q.length >= 2)));
 
-        for (const q of queries) {
-          try {
-            const r = await fetch(
-              `https://www.thesportsdb.com/api/v1/json/123/searchteams.php?t=${encodeURIComponent(q)}`,
-              { headers: { 'User-Agent': 'CorrectSofa/1.0' }, signal: AbortSignal.timeout(3500) }
-            );
-            if (r.ok) {
-              const j = (await r.json()) as { teams?: Array<Record<string, any>> | null };
-              const teams = (Array.isArray(j?.teams) ? j.teams : []).filter(
-                (t) => /soccer|football/i.test(String(t?.strSport || 'Soccer'))
+        const espnCommonTask = async (): Promise<string> => {
+          for (const q of queries.slice(0, 2)) {
+            try {
+              const er = await fetch(
+                `https://site.api.espn.com/apis/common/v3/search?query=${encodeURIComponent(q)}&limit=5&type=team&sport=soccer`,
+                { headers: { 'User-Agent': 'CorrectSofa/1.0' }, signal: AbortSignal.timeout(2600) }
               );
-              teams.sort(
-                (a, b) =>
-                  scoreLogoCandidate(key, String(b?.strTeam || '')) -
-                  scoreLogoCandidate(key, String(a?.strTeam || ''))
-              );
-              for (const t of teams) {
-                const badge = parseSafeLogoUrl(t?.strBadge || t?.strLogo || '');
-                if (badge) {
-                  externalLogoCache.set(key, { logo: badge, expiresAt: Date.now() + 24 * 60 * 60_000 });
-                  return badge;
-                }
-              }
-            }
-          } catch {
-            // Try next query or ESPN fallback
-          }
-        }
-
-        // Fallback 1: ESPN common/v3 team search
-        for (const q of queries.slice(0, 2)) {
-          try {
-            const er = await fetch(
-              `https://site.api.espn.com/apis/common/v3/search?query=${encodeURIComponent(q)}&limit=5&type=team&sport=soccer`,
-              { headers: { 'User-Agent': 'CorrectSofa/1.0' }, signal: AbortSignal.timeout(3500) }
-            );
-            if (er.ok) {
+              if (!er.ok) continue;
               const ej = (await er.json()) as { items?: Array<Record<string, any>> };
               const items = Array.isArray(ej?.items) ? [...ej.items] : [];
               items.sort(
@@ -734,66 +862,118 @@ async function startServer() {
                 const candidate = parseSafeLogoUrl(
                   item?.image?.default || item?.logos?.[0]?.href || item?.logo || ''
                 );
-                if (candidate) {
-                  externalLogoCache.set(key, { logo: candidate, expiresAt: Date.now() + 24 * 60 * 60_000 });
-                  return candidate;
-                }
+                if (candidate && candidate !== normalizedExclude) return candidate;
               }
+            } catch {
+              // ignore
             }
-          } catch {
-            // ignore
           }
-        }
+          return '';
+        };
 
-        // Fallback 2: ESPN site.web search v2
-        if (queries[0]) {
+        const tsdbTask = async (): Promise<string> => {
+          if (Date.now() < tsdbCooldownUntil) return '';
+          for (const q of queries.slice(0, 2)) {
+            try {
+              const r = await fetch(
+                `https://www.thesportsdb.com/api/v1/json/123/searchteams.php?t=${encodeURIComponent(q)}`,
+                { headers: { 'User-Agent': 'CorrectSofa/1.0' }, signal: AbortSignal.timeout(2400) }
+              );
+              if (r.status === 429 || r.status === 403) {
+                tsdbCooldownUntil = Date.now() + 90_000;
+                return '';
+              }
+              if (!r.ok) continue;
+              const j = (await r.json()) as { teams?: Array<Record<string, any>> | null };
+              const teams = (Array.isArray(j?.teams) ? j.teams : []).filter(
+                (t) => /soccer|football/i.test(String(t?.strSport || 'Soccer'))
+              );
+              teams.sort(
+                (a, b) =>
+                  scoreLogoCandidate(key, String(b?.strTeam || '')) -
+                  scoreLogoCandidate(key, String(a?.strTeam || ''))
+              );
+              for (const t of teams) {
+                const badge = parseSafeLogoUrl(t?.strBadge || t?.strLogo || '');
+                if (badge && badge !== normalizedExclude) return badge;
+              }
+            } catch {
+              // ignore
+            }
+          }
+          return '';
+        };
+
+        const espnWebTask = async (): Promise<string> => {
+          if (!queries[0]) return '';
           try {
             const wr = await fetch(
               `https://site.web.api.espn.com/apis/search/v2?query=${encodeURIComponent(queries[0])}&limit=5&type=team`,
-              { headers: { 'User-Agent': 'CorrectSofa/1.0' }, signal: AbortSignal.timeout(3200) }
+              { headers: { 'User-Agent': 'CorrectSofa/1.0' }, signal: AbortSignal.timeout(2500) }
             );
-            if (wr.ok) {
-              const wj = (await wr.json()) as Record<string, any>;
-              const contents: Record<string, any>[] = Array.isArray(wj?.results?.[0]?.contents)
-                ? wj.results[0].contents
-                : [];
-              for (const item of contents) {
-                if (item?.sport && item.sport !== 'soccer') continue;
-                const candidate = parseSafeLogoUrl(item?.image?.default || '');
-                if (candidate) {
-                  externalLogoCache.set(key, { logo: candidate, expiresAt: Date.now() + 24 * 60 * 60_000 });
-                  return candidate;
-                }
-              }
+            if (!wr.ok) return '';
+            const wj = (await wr.json()) as Record<string, any>;
+            const contents: Record<string, any>[] = Array.isArray(wj?.results?.[0]?.contents)
+              ? wj.results[0].contents
+              : [];
+            for (const item of contents) {
+              if (item?.sport && item.sport !== 'soccer') continue;
+              const candidate = parseSafeLogoUrl(item?.image?.default || '');
+              if (candidate && candidate !== normalizedExclude) return candidate;
             }
           } catch {
             // ignore
           }
+          return '';
+        };
+
+        // Run ESPN + TheSportsDB in parallel first (fastest official PNG badges)
+        const [espnHit, tsdbHit, espnWebHit] = await Promise.all([
+          espnCommonTask(),
+          tsdbTask(),
+          espnWebTask(),
+        ]);
+        const fastWinner = espnHit || tsdbHit || espnWebHit;
+        if (fastWinner) {
+          saveResolvedLogo(key, fastWinner);
+          return fastWinner;
         }
 
-        // Short negative cache so temporary rate limits heal quickly
-        externalLogoCache.set(key, { logo: '', expiresAt: Date.now() + 90_000 });
+        // High-coverage worldwide fallback: Wikipedia Football Club Crest (covers non-league, lower tiers, Africa, Asia, LatAm)
+        const wikiHit = await resolveWikipediaClubLogo(rawName, normalizedExclude);
+        if (wikiHit) {
+          saveResolvedLogo(key, wikiHit);
+          return wikiHit;
+        }
+
+        // Only cache negative miss briefly when not excluding a broken URL
+        if (!normalizedExclude) {
+          externalLogoCache.set(key, { logo: '', expiresAt: Date.now() + 90_000 });
+        }
         return '';
       } catch {
-        externalLogoCache.set(key, { logo: '', expiresAt: Date.now() + 20_000 });
+        if (!normalizedExclude) {
+          externalLogoCache.set(key, { logo: '', expiresAt: Date.now() + 20_000 });
+        }
         return '';
       } finally {
-        externalLogoInFlight.delete(key);
+        externalLogoInFlight.delete(jobKey);
       }
     })();
 
-    externalLogoInFlight.set(key, job);
+    externalLogoInFlight.set(jobKey, job);
     return job;
   }
 
   app.get('/api/team-logo', async (req: Request, res: Response) => {
     const name = typeof req.query.name === 'string' ? req.query.name.trim().slice(0, 80) : '';
+    const exclude = typeof req.query.exclude === 'string' ? req.query.exclude.trim().slice(0, 400) : '';
     if (!name) {
       res.setHeader('Cache-Control', 'no-store');
       res.json({ logo: '' });
       return;
     }
-    const logo = await resolveExternalTeamLogo(name);
+    const logo = await resolveExternalTeamLogo(name, exclude);
     res.setHeader('Cache-Control', logo ? 'public, max-age=3600' : 'no-store');
     res.json({ logo });
   });
@@ -807,7 +987,7 @@ async function startServer() {
     };
     try {
       const rawUrl = typeof req.query.url === 'string' ? req.query.url.trim() : '';
-      if (!rawUrl) {
+      if (!rawUrl || rawUrl.length > 600) {
         res.status(400).end();
         return;
       }
@@ -833,24 +1013,50 @@ async function startServer() {
         return;
       }
 
-      const fetchUpstream = (target: string) =>
-        fetch(target, {
-          headers: {
-            'User-Agent': 'Mozilla/5.0 (Linux; Android 14) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/126.0.0.0 Mobile Safari/537.36',
-            Accept: 'image/avif,image/webp,image/apng,image/svg+xml,image/*,*/*;q=0.8',
-          },
-          signal: AbortSignal.timeout(7000),
-        });
-
-      let upstream: globalThis.Response;
-      try {
-        upstream = await fetchUpstream(cacheKey);
-        if (!upstream.ok && upstream.status >= 500) {
-          upstream = await fetchUpstream(cacheKey);
+      const fetchWithSafeRedirects = async (startUrl: string): Promise<{ upstream: globalThis.Response; finalPath: string } | null> => {
+        let currentUrl = startUrl;
+        for (let hop = 0; hop < 4; hop++) {
+          let curParsed: URL;
+          try {
+            curParsed = new URL(currentUrl);
+          } catch {
+            return null;
+          }
+          if ((curParsed.protocol !== 'https:' && curParsed.protocol !== 'http:') || !isAllowedLogoHost(curParsed.hostname)) {
+            return null;
+          }
+          if (curParsed.protocol === 'http:') curParsed.protocol = 'https:';
+          const isWiki = curParsed.hostname.endsWith('wikimedia.org') || curParsed.hostname.endsWith('wikipedia.org');
+          const r = await fetch(curParsed.toString(), {
+            redirect: 'manual',
+            headers: {
+              'User-Agent': isWiki
+                ? LOGO_USER_AGENT
+                : 'Mozilla/5.0 (Linux; Android 14) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/126.0.0.0 Mobile Safari/537.36',
+              Accept: 'image/avif,image/webp,image/apng,image/svg+xml,image/*,*/*;q=0.8',
+            },
+            signal: AbortSignal.timeout(7000),
+          });
+          if (r.status >= 300 && r.status < 400) {
+            const loc = r.headers.get('location');
+            if (!loc) return null;
+            currentUrl = new URL(loc, curParsed).toString();
+            continue;
+          }
+          return { upstream: r, finalPath: curParsed.pathname };
         }
-      } catch {
-        upstream = await fetchUpstream(cacheKey);
+        return null;
+      };
+
+      let result = await fetchWithSafeRedirects(cacheKey).catch(() => null);
+      if (!result || (!result.upstream.ok && result.upstream.status >= 500)) {
+        result = await fetchWithSafeRedirects(cacheKey).catch(() => null);
       }
+      if (!result) {
+        res.status(403).end();
+        return;
+      }
+      const { upstream, finalPath } = result;
 
       if (!upstream.ok) {
         res.status(upstream.status).end();
@@ -864,13 +1070,13 @@ async function startServer() {
       const rawType = (upstream.headers.get('content-type') || '').split(';')[0].trim().toLowerCase();
       const contentType = rawType.startsWith('image/')
         ? rawType
-        : sniffImageContentType(buf, parsed.pathname);
+        : sniffImageContentType(buf, finalPath);
       if (!contentType) {
         res.status(415).end();
         return;
       }
       if (buf.length < 1_500_000) {
-        if (proxyLogoCache.size > 600) {
+        if (proxyLogoCache.size > 1500) {
           const oldestKey = proxyLogoCache.keys().next().value;
           if (oldestKey) proxyLogoCache.delete(oldestKey);
         }
@@ -1027,11 +1233,16 @@ async function startServer() {
   async function fetchSportsDbDailyMatches(isoDate: string): Promise<NormalizedTsdbMatch[]> {
     const hit = tsdbDailyCache.get(isoDate);
     if (hit && Date.now() < hit.expiresAt) return hit.data;
+    if (Date.now() < tsdbCooldownUntil) return [];
     try {
       const r = await fetch(
         `https://www.thesportsdb.com/api/v1/json/123/eventsday.php?d=${encodeURIComponent(isoDate)}&s=Soccer`,
-        { headers: { Accept: 'application/json', 'User-Agent': 'CorrectSofa/1.0' }, signal: AbortSignal.timeout(3500) }
+        { headers: { Accept: 'application/json', 'User-Agent': 'CorrectSofa/1.0' }, signal: AbortSignal.timeout(3000) }
       );
+      if (r.status === 429 || r.status === 403) {
+        tsdbCooldownUntil = Date.now() + 90_000;
+        return [];
+      }
       if (!r.ok) return [];
       const j = (await r.json()) as { events?: Record<string, any>[] | null };
       const list = (Array.isArray(j?.events) ? j.events : [])
@@ -1044,7 +1255,7 @@ async function startServer() {
     }
   }
 
-  async function enrichMatchesMissingLogos(matches: Array<Record<string, any>>, immediateCap = 45, waitMs = 1350) {
+  async function enrichMatchesMissingLogos(matches: Array<Record<string, any>>, immediateCap = 60, waitMs = 2400) {
     const missingNames = new Set<string>();
     for (const m of matches) {
       if (!m.home?.logo && m.home?.name && m.home.name !== 'TBD') {
@@ -1064,8 +1275,8 @@ async function startServer() {
       const immediate = allMissing.slice(0, immediateCap);
       await Promise.race([
         (async () => {
-          for (let i = 0; i < immediate.length; i += 12) {
-            await Promise.allSettled(immediate.slice(i, i + 12).map((nm) => resolveExternalTeamLogo(nm)));
+          for (let i = 0; i < immediate.length; i += 16) {
+            await Promise.allSettled(immediate.slice(i, i + 16).map((nm) => resolveExternalTeamLogo(nm)));
           }
         })(),
         new Promise((r) => setTimeout(r, waitMs)),
@@ -1083,7 +1294,7 @@ async function startServer() {
       }
 
       // Continue filling any overflow names asynchronously for subsequent refreshes
-      const overflow = allMissing.slice(immediateCap, immediateCap + 60);
+      const overflow = allMissing.slice(immediateCap, immediateCap + 100);
       if (overflow.length > 0) {
         void Promise.allSettled(overflow.map((nm) => resolveExternalTeamLogo(nm)));
       }
@@ -1676,6 +1887,21 @@ async function startServer() {
           note: String(entry.note?.description || ''),
         };
       });
+
+      // Enrich any missing team crest in standings from persistent cache + parallel resolver
+      const missingRowNames = Array.from(new Set(rows.filter((r) => !r.logo && r.teamName).map((r) => r.teamName)));
+      if (missingRowNames.length > 0) {
+        await Promise.race([
+          Promise.allSettled(missingRowNames.slice(0, 24).map((nm) => resolveExternalTeamLogo(nm))),
+          new Promise((r) => setTimeout(r, 1800)),
+        ]);
+        for (const row of rows) {
+          if (!row.logo && row.teamName) {
+            const cachedLogo = externalLogoCache.get(row.teamName.trim().toLowerCase())?.logo;
+            if (cachedLogo) row.logo = cachedLogo;
+          }
+        }
+      }
 
       const payload = {
         league,
@@ -3345,43 +3571,66 @@ Keep playerProps between 0 and 6 entries, strictly real CURRENT uninjured player
         .map((s) => s.trim())
         .filter(Boolean);
 
-      // 0) Direct ESPN Team Search + Team Schedule lookup (covers Al Nassr, Gamba Osaka, Sanfrecce Hiroshima, etc.)
+      // 0) Direct ESPN Team Search (search/v2 + common/v3) + Team Schedule lookup (covers ALL clubs worldwide, typos & aliases)
       const espnTeamSchedulePromise = (async () => {
         try {
-          const candidates: string[] = [];
-          if (rawQ.trim().length >= 2) candidates.push(rawQ.trim());
-          for (const tok of tokens) {
-            if (tok.length >= 3 && !candidates.includes(tok)) candidates.push(tok);
-          }
-          const primaryQ = candidates[0] || rawQ;
-          const searchUrl = `https://site.web.api.espn.com/apis/search/v2?query=${encodeURIComponent(primaryQ)}&limit=4&type=team`;
-          const sRes = await fetch(searchUrl, {
-            headers: { 'Accept': 'application/json', 'User-Agent': 'CorrectSofa/1.0' },
-            signal: AbortSignal.timeout(3500),
-          });
-          if (!sRes.ok) return [];
-          const sJson = (await sRes.json()) as Record<string, any>;
-          const contents: Record<string, any>[] = sJson.results?.[0]?.contents || [];
+          const expandedPhrase = tokens.join(' ').trim();
+          const querySet = Array.from(
+            new Set([rawQ.trim(), expandedPhrase].filter((s) => s.length >= 2))
+          ).slice(0, 2);
+
           const teamIds: string[] = [];
-          for (const item of contents) {
-            const uid = String(item?.uid || '');
-            if (item?.sport !== 'soccer' && !uid.startsWith('s:600~')) continue;
-            const matchId = uid.match(/~t:(\d+)/);
-            if (matchId?.[1] && !teamIds.includes(matchId[1])) {
-              teamIds.push(matchId[1]);
-            }
+          const addTeamId = (id: string) => {
+            if (id && /^\d{1,12}$/.test(id) && !teamIds.includes(id)) teamIds.push(id);
+          };
+
+          const searchTasks: Promise<void>[] = [];
+          for (const sq of querySet) {
+            searchTasks.push(
+              fetch(`https://site.web.api.espn.com/apis/search/v2?query=${encodeURIComponent(sq)}&limit=5&type=team`, {
+                headers: { Accept: 'application/json', 'User-Agent': 'CorrectSofa/1.0' },
+                signal: AbortSignal.timeout(3500),
+              })
+                .then(async (r) => {
+                  if (!r.ok) return;
+                  const j = (await r.json()) as Record<string, any>;
+                  const contents: Record<string, any>[] = j.results?.[0]?.contents || [];
+                  for (const item of contents) {
+                    const uid = String(item?.uid || '');
+                    if (item?.sport !== 'soccer' && !uid.startsWith('s:600~')) continue;
+                    const matchId = uid.match(/~t:(\d+)/);
+                    if (matchId?.[1]) addTeamId(matchId[1]);
+                  }
+                })
+                .catch(() => {})
+            );
+            searchTasks.push(
+              fetch(`https://site.api.espn.com/apis/common/v3/search?query=${encodeURIComponent(sq)}&limit=5&type=team&sport=soccer`, {
+                headers: { Accept: 'application/json', 'User-Agent': 'CorrectSofa/1.0' },
+                signal: AbortSignal.timeout(3500),
+              })
+                .then(async (r) => {
+                  if (!r.ok) return;
+                  const j = (await r.json()) as { items?: Record<string, any>[] };
+                  for (const item of Array.isArray(j?.items) ? j.items : []) {
+                    addTeamId(String(item?.id || ''));
+                  }
+                })
+                .catch(() => {})
+            );
           }
+          await Promise.allSettled(searchTasks);
           if (teamIds.length === 0) return [];
 
           const schedules = await Promise.allSettled(
-            teamIds.slice(0, 2).map(async (tId) => {
+            teamIds.slice(0, 3).map(async (tId) => {
               const [upR, pastR] = await Promise.allSettled([
                 fetch(`https://site.api.espn.com/apis/site/v2/sports/soccer/all/teams/${tId}/schedule?fixture=true`, {
-                  headers: { 'Accept': 'application/json', 'User-Agent': 'CorrectSofa/1.0' },
+                  headers: { Accept: 'application/json', 'User-Agent': 'CorrectSofa/1.0' },
                   signal: AbortSignal.timeout(4000),
                 }),
                 fetch(`https://site.api.espn.com/apis/site/v2/sports/soccer/all/teams/${tId}/schedule`, {
-                  headers: { 'Accept': 'application/json', 'User-Agent': 'CorrectSofa/1.0' },
+                  headers: { Accept: 'application/json', 'User-Agent': 'CorrectSofa/1.0' },
                   signal: AbortSignal.timeout(4000),
                 }),
               ]);
@@ -3462,19 +3711,25 @@ Keep playerProps between 0 and 6 entries, strictly real CURRENT uninjured player
         }
 
         const [evRes, day0, dayM1, dayM2] = await Promise.allSettled([
-          Promise.all(
-            queries.slice(0, 2).map(async (eq) => {
-              const r = await fetch(
-                `https://www.thesportsdb.com/api/v1/json/123/searchevents.php?e=${encodeURIComponent(eq)}`,
-                { headers: { Accept: 'application/json', 'User-Agent': 'CorrectSofa/1.0' }, signal: AbortSignal.timeout(3500) }
-              );
-              if (!r.ok) return [];
-              const j = (await r.json()) as { event?: Record<string, any>[] | null };
-              return (Array.isArray(j?.event) ? j.event : [])
-                .map(normalizeServerSportsDbEvent)
-                .filter((x): x is NonNullable<typeof x> => Boolean(x));
-            })
-          ),
+          Date.now() < tsdbCooldownUntil
+            ? Promise.resolve([])
+            : Promise.all(
+                queries.slice(0, 2).map(async (eq) => {
+                  const r = await fetch(
+                    `https://www.thesportsdb.com/api/v1/json/123/searchevents.php?e=${encodeURIComponent(eq)}`,
+                    { headers: { Accept: 'application/json', 'User-Agent': 'CorrectSofa/1.0' }, signal: AbortSignal.timeout(2800) }
+                  );
+                  if (r.status === 429 || r.status === 403) {
+                    tsdbCooldownUntil = Date.now() + 90_000;
+                    return [];
+                  }
+                  if (!r.ok) return [];
+                  const j = (await r.json()) as { event?: Record<string, any>[] | null };
+                  return (Array.isArray(j?.event) ? j.event : [])
+                    .map(normalizeServerSportsDbEvent)
+                    .filter((x): x is NonNullable<typeof x> => Boolean(x));
+                })
+              ),
           fetchSportsDbDailyMatches(compactToIsoServer(compactDateWithOffset(0))),
           fetchSportsDbDailyMatches(compactToIsoServer(compactDateWithOffset(-1))),
           fetchSportsDbDailyMatches(compactToIsoServer(compactDateWithOffset(-2))),
@@ -3637,8 +3892,6 @@ Use state "in" for live matches, "post" for finished matches, "pre" for upcoming
       }
 
       const matches = Array.from(mergedMap.values());
-      await enrichMatchesMissingLogos(matches, 36, 1500);
-
       matches.sort((a, b) => {
         const rank = (s: string) => (s === 'in' ? 0 : s === 'pre' ? 1 : 2);
         if (rank(a.state) !== rank(b.state)) return rank(a.state) - rank(b.state);
@@ -3649,8 +3902,11 @@ Use state "in" for live matches, "post" for finished matches, "pre" for upcoming
         return new Date(a.date).getTime() - new Date(b.date).getTime();
       });
 
+      const topMatches = matches.slice(0, 40);
+      await enrichMatchesMissingLogos(topMatches, 56, 2800);
+
       const payload = {
-        matches: matches.slice(0, 35),
+        matches: topMatches,
         googleGrounded: googleHits.grounded,
       };
       matchSearchCache.set(cacheKey, { expiresAt: Date.now() + 45_000, data: payload });
@@ -3676,38 +3932,61 @@ Use state "in" for live matches, "post" for finished matches, "pre" for upcoming
         return;
       }
 
-      const url = `https://site.web.api.espn.com/apis/search/v2?query=${encodeURIComponent(q)}&limit=18&type=team`;
-      const response = await fetch(url, {
-        headers: { 'Accept': 'application/json', 'User-Agent': 'CorrectSofa/1.0' },
-        signal: AbortSignal.timeout(7000),
-      });
-
-      if (!response.ok) {
-        res.status(502).json({ error: 'Search service unavailable' });
-        return;
-      }
-
-      const json = (await response.json()) as Record<string, any>;
-      const contents: Record<string, any>[] = json.results?.[0]?.contents || [];
+      const expandedPhrase = expandQueryAliases(q).join(' ').trim();
+      const searchQueries = Array.from(new Set([q, expandedPhrase].filter((s) => s.length >= 2))).slice(0, 2);
       const seen = new Set<string>();
-      const teams = [];
+      const teams: Array<{ id: string; name: string; subtitle: string; leagueSlug: string; logo: string }> = [];
 
-      for (const item of contents) {
-        const uid = String(item?.uid || '');
-        if (item?.sport !== 'soccer' && !uid.startsWith('s:600~')) continue;
-        const matchId = uid.match(/~t:(\d+)/);
-        const id = matchId ? matchId[1] : '';
-        if (!id || seen.has(id)) continue;
-        seen.add(id);
+      const searchJobs = searchQueries.flatMap((sq) => [
+        fetch(`https://site.web.api.espn.com/apis/search/v2?query=${encodeURIComponent(sq)}&limit=18&type=team`, {
+          headers: { Accept: 'application/json', 'User-Agent': 'CorrectSofa/1.0' },
+          signal: AbortSignal.timeout(6000),
+        })
+          .then(async (r) => {
+            if (!r.ok) return;
+            const json = (await r.json()) as Record<string, any>;
+            const contents: Record<string, any>[] = json.results?.[0]?.contents || [];
+            for (const item of contents) {
+              const uid = String(item?.uid || '');
+              if (item?.sport !== 'soccer' && !uid.startsWith('s:600~')) continue;
+              const matchId = uid.match(/~t:(\d+)/);
+              const id = matchId ? matchId[1] : '';
+              if (!id || seen.has(id)) continue;
+              seen.add(id);
+              teams.push({
+                id,
+                name: String(item?.displayName || '').trim(),
+                subtitle: String(item?.subtitle || 'Football').trim(),
+                leagueSlug: String(item?.defaultLeagueSlug || 'all').trim(),
+                logo: parseSafeLogoUrl(item?.image?.default),
+              });
+            }
+          })
+          .catch(() => {}),
+        fetch(`https://site.api.espn.com/apis/common/v3/search?query=${encodeURIComponent(sq)}&limit=12&type=team&sport=soccer`, {
+          headers: { Accept: 'application/json', 'User-Agent': 'CorrectSofa/1.0' },
+          signal: AbortSignal.timeout(5500),
+        })
+          .then(async (r) => {
+            if (!r.ok) return;
+            const json = (await r.json()) as { items?: Record<string, any>[] };
+            for (const item of Array.isArray(json?.items) ? json.items : []) {
+              const id = String(item?.id || '').trim();
+              if (!id || seen.has(id)) continue;
+              seen.add(id);
+              teams.push({
+                id,
+                name: String(item?.displayName || item?.name || '').trim(),
+                subtitle: String(item?.league || 'Football Club').trim(),
+                leagueSlug: String(item?.defaultLeagueSlug || 'all').trim(),
+                logo: parseSafeLogoUrl(item?.image?.default || item?.logos?.[0]?.href || item?.logo),
+              });
+            }
+          })
+          .catch(() => {}),
+      ]);
 
-        teams.push({
-          id,
-          name: String(item?.displayName || '').trim(),
-          subtitle: String(item?.subtitle || 'Football').trim(),
-          leagueSlug: String(item?.defaultLeagueSlug || 'all').trim(),
-          logo: parseSafeLogoUrl(item?.image?.default),
-        });
-      }
+      await Promise.allSettled(searchJobs);
 
       // Put men's/main league clubs ahead of youth/women's if identical name
       teams.sort((a, b) => {
@@ -3716,7 +3995,23 @@ Use state "in" for live matches, "post" for finished matches, "pre" for upcoming
         return aW - bW;
       });
 
-      const payload = { teams: teams.slice(0, 12) };
+      const topTeams = teams.slice(0, 12);
+      // Fill any missing club logo from persistent cache + multi-source resolver
+      const missingClubNames = topTeams.filter((t) => !t.logo && t.name).map((t) => t.name);
+      if (missingClubNames.length > 0) {
+        await Promise.race([
+          Promise.allSettled(missingClubNames.map((nm) => resolveExternalTeamLogo(nm))),
+          new Promise((r) => setTimeout(r, 1800)),
+        ]);
+        for (const t of topTeams) {
+          if (!t.logo && t.name) {
+            const c = externalLogoCache.get(t.name.trim().toLowerCase())?.logo;
+            if (c) t.logo = c;
+          }
+        }
+      }
+
+      const payload = { teams: topTeams };
       searchCache.set(key, { expiresAt: Date.now() + 300_000, data: payload });
       res.json(payload);
     } catch (err) {
@@ -3826,6 +4121,14 @@ Use state "in" for live matches, "post" for finished matches, "pre" for upcoming
         }
       }
 
+      // Enrich team crest and every opponent crest across upcoming and recent matches
+      await enrichMatchesMissingLogos([...payload.upcoming, ...payload.recent], 36, 2000);
+      if (!payload.team.logo && payload.team.name) {
+        payload.team.logo =
+          externalLogoCache.get(payload.team.name.trim().toLowerCase())?.logo ||
+          (await resolveExternalTeamLogo(payload.team.name));
+      }
+
       scheduleCache.set(teamId, { expiresAt: Date.now() + 120_000, data: payload });
       res.json(payload);
     } catch (err) {
@@ -3923,6 +4226,8 @@ Use state "in" for live matches, "post" for finished matches, "pre" for upcoming
         })
         .sort((a, b) => new Date(a.date).getTime() - new Date(b.date).getTime())
         .slice(0, 40);
+
+      await enrichMatchesMissingLogos(matches, 48, 2000);
 
       const payload = {
         league: requested,

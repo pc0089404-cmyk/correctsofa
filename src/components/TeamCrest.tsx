@@ -1,8 +1,11 @@
-import { useCallback, useEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useId, useRef, useState } from 'react';
 import {
   getAlternateCdnUrl,
   getCachedClientLogo,
+  isLogoUrlFailed,
+  markLogoProxySuccess,
   markLogoProxyUnavailable,
+  markLogoUrlFailed,
   resolveClientTeamLogo,
   shouldUseLogoProxy,
   subscribeLogoProxyUnavailable,
@@ -44,7 +47,7 @@ type Stage =
   | 'failed';
 
 function getInitialStage(url: string, resolved: boolean): Stage {
-  if (!url) return 'failed';
+  if (!url || isLogoUrlFailed(url)) return 'failed';
   if (shouldUseLogoProxy()) {
     return resolved ? 'resolved_proxy' : 'proxy';
   }
@@ -53,19 +56,19 @@ function getInitialStage(url: string, resolved: boolean): Stage {
 
 export function TeamCrest({ src, name, abbreviation, color = '#2563EB', size = 'md' }: TeamCrestProps) {
   const safeSrc = upgradeToHttpsUrl(src);
+  const gradId = `crest-${useId().replace(/:/g, '')}`;
 
-  // On standard web browsers, proxy-first prevents adblock/hotlink failures.
-  // On phone APKs / local WebViews (or once proxy fails), bypasses /api/logo-proxy immediately
-  // and loads HTTPS direct -> CDN combiner -> direct TheSportsDB/ESPN badge lookup.
   const [resolvedUrl, setResolvedUrl] = useState<string>('');
   const [stage, setStage] = useState<Stage>(() => getInitialStage(safeSrc, false));
   const loadedRef = useRef(false);
+  const backupTriedRef = useRef(false);
 
   useEffect(() => {
     let active = true;
     loadedRef.current = false;
+    backupTriedRef.current = false;
 
-    if (safeSrc) {
+    if (safeSrc && !isLogoUrlFailed(safeSrc)) {
       setResolvedUrl('');
       setStage(getInitialStage(safeSrc, false));
       return () => {
@@ -73,7 +76,7 @@ export function TeamCrest({ src, name, abbreviation, color = '#2563EB', size = '
       };
     }
 
-    const cached = getCachedClientLogo(name);
+    const cached = getCachedClientLogo(name, safeSrc);
     if (cached.hit && cached.url) {
       setResolvedUrl(cached.url);
       setStage(getInitialStage(cached.url, true));
@@ -83,8 +86,9 @@ export function TeamCrest({ src, name, abbreviation, color = '#2563EB', size = '
     }
 
     setStage('failed');
-    if (!cached.hit) {
-      resolveClientTeamLogo(name).then((found) => {
+    if (name && name.trim().toLowerCase() !== 'tbd') {
+      backupTriedRef.current = true;
+      resolveClientTeamLogo(name, safeSrc).then((found) => {
         if (!active || !found) return;
         setResolvedUrl(found);
         setStage(getInitialStage(found, true));
@@ -96,81 +100,81 @@ export function TeamCrest({ src, name, abbreviation, color = '#2563EB', size = '
     };
   }, [safeSrc, name]);
 
+  const tryBackupLookup = useCallback(() => {
+    if (backupTriedRef.current || !name || name.trim().toLowerCase() === 'tbd') {
+      setStage('failed');
+      return;
+    }
+    backupTriedRef.current = true;
+    setStage('failed');
+    resolveClientTeamLogo(name, safeSrc).then((found) => {
+      if (found && found !== safeSrc && !isLogoUrlFailed(found)) {
+        setResolvedUrl(found);
+        setStage(getInitialStage(found, true));
+      }
+    });
+  }, [name, safeSrc]);
+
   const advanceStage = useCallback(() => {
     if (stage === 'proxy' && safeSrc) {
-      markLogoProxyUnavailable();
+      markLogoProxyUnavailable(safeSrc);
       setStage('direct');
       return;
     }
 
     if (stage === 'direct' && safeSrc) {
       const alt = getAlternateCdnUrl(safeSrc);
-      if (alt && alt !== safeSrc) {
+      if (alt && alt !== safeSrc && !isLogoUrlFailed(alt)) {
         setStage('alt_cdn');
         return;
       }
-      const cached = getCachedClientLogo(name);
+      markLogoUrlFailed(safeSrc);
+      const cached = getCachedClientLogo(name, safeSrc);
       if (cached.hit && cached.url && cached.url !== safeSrc) {
         setResolvedUrl(cached.url);
         setStage(getInitialStage(cached.url, true));
         return;
       }
-      if (!cached.hit) {
-        setStage('failed');
-        resolveClientTeamLogo(name).then((found) => {
-          if (found && found !== safeSrc) {
-            setResolvedUrl(found);
-            setStage(getInitialStage(found, true));
-          }
-        });
-        return;
-      }
-      setStage('failed');
+      tryBackupLookup();
       return;
     }
 
     if (stage === 'alt_cdn') {
-      const cached = getCachedClientLogo(name);
+      markLogoUrlFailed(safeSrc);
+      const cached = getCachedClientLogo(name, safeSrc);
       if (cached.hit && cached.url && cached.url !== safeSrc) {
         setResolvedUrl(cached.url);
         setStage(getInitialStage(cached.url, true));
         return;
       }
-      if (!cached.hit) {
-        setStage('failed');
-        resolveClientTeamLogo(name).then((found) => {
-          if (found && found !== safeSrc) {
-            setResolvedUrl(found);
-            setStage(getInitialStage(found, true));
-          }
-        });
-        return;
-      }
-      setStage('failed');
+      tryBackupLookup();
       return;
     }
 
     if (stage === 'resolved_proxy' && resolvedUrl) {
-      markLogoProxyUnavailable();
+      markLogoProxyUnavailable(resolvedUrl);
       setStage('resolved_direct');
       return;
     }
 
     if (stage === 'resolved_direct' && resolvedUrl) {
       const alt = getAlternateCdnUrl(resolvedUrl);
-      if (alt && alt !== resolvedUrl) {
+      if (alt && alt !== resolvedUrl && !isLogoUrlFailed(alt)) {
         setStage('resolved_alt');
         return;
       }
+      markLogoUrlFailed(resolvedUrl);
       setStage('failed');
       return;
     }
 
+    if (stage === 'resolved_alt' && resolvedUrl) {
+      markLogoUrlFailed(resolvedUrl);
+    }
     setStage('failed');
-  }, [stage, safeSrc, name, resolvedUrl]);
+  }, [stage, safeSrc, name, resolvedUrl, tryBackupLookup]);
 
-  // If a phone's WebView stalls on an image host without firing onError, advance automatically.
-  // Also immediately escape 'proxy' stage for all mounted crests the instant any crest detects proxy failure.
+  // Auto-advance if a slow mobile WebView stalls without firing onError
   useEffect(() => {
     if (stage === 'failed' || loadedRef.current) return;
     const unsubscribe =
@@ -185,11 +189,12 @@ export function TeamCrest({ src, name, abbreviation, color = '#2563EB', size = '
             }
           })
         : () => {};
+    const timeoutMs = stage === 'proxy' || stage === 'direct' ? 5000 : 4000;
     const timer = window.setTimeout(() => {
       if (!loadedRef.current) {
         advanceStage();
       }
-    }, 3500);
+    }, timeoutMs);
     return () => {
       unsubscribe();
       window.clearTimeout(timer);
@@ -209,14 +214,14 @@ export function TeamCrest({ src, name, abbreviation, color = '#2563EB', size = '
     const initials = (abbreviation || cleanName.slice(0, 3)).toUpperCase().replace(/[^A-Z0-9]/g, '').slice(0, 3) || 'FC';
     const hash = cleanName.split('').reduce((acc, char) => acc + char.charCodeAt(0), 0);
     const primaryGradients = [
-      ['#1E3A8A', '#3B82F6'], // Navy to Blue
-      ['#065F46', '#10B981'], // Forest to Emerald
-      ['#831843', '#EC4899'], // Deep Pink
-      ['#78350F', '#F59E0B'], // Amber
-      ['#4C1D95', '#8B5CF6'], // Purple
-      ['#1E293B', '#475569'], // Slate
-      ['#991B1B', '#EF4444'], // Crimson
-      ['#134E4A', '#14B8A6'], // Teal
+      ['#1E3A8A', '#3B82F6'],
+      ['#065F46', '#10B981'],
+      ['#831843', '#EC4899'],
+      ['#78350F', '#F59E0B'],
+      ['#4C1D95', '#8B5CF6'],
+      ['#1E293B', '#475569'],
+      ['#991B1B', '#EF4444'],
+      ['#134E4A', '#14B8A6'],
     ];
     const [gradFrom, gradTo] = primaryGradients[hash % primaryGradients.length];
     const px = SIZE_PX[size];
@@ -229,14 +234,14 @@ export function TeamCrest({ src, name, abbreviation, color = '#2563EB', size = '
       >
         <svg viewBox="0 0 64 64" className="w-full h-full drop-shadow-sm" fill="none">
           <defs>
-            <linearGradient id={`crest-g-${hash}`} x1="0" y1="0" x2="0" y2="1">
+            <linearGradient id={gradId} x1="0" y1="0" x2="0" y2="1">
               <stop offset="0%" stopColor={color && color.startsWith('#') ? color : gradFrom} />
               <stop offset="100%" stopColor={gradTo} />
             </linearGradient>
           </defs>
           <path
             d="M 12 6 C 24 6, 32 4, 32 4 C 32 4, 40 6, 52 6 C 54 22, 52 44, 32 60 C 12 44, 10 22, 12 6 Z"
-            fill={`url(#crest-g-${hash})`}
+            fill={`url(#${gradId})`}
             stroke="#94A3B8"
             strokeWidth="1.5"
           />
@@ -248,10 +253,10 @@ export function TeamCrest({ src, name, abbreviation, color = '#2563EB', size = '
           />
           <text
             x="32"
-            y={initials.length > 2 ? "37" : "39"}
+            y={initials.length > 2 ? '37' : '39'}
             textAnchor="middle"
             fill="#FFFFFF"
-            fontSize={initials.length > 2 ? "17" : "21"}
+            fontSize={initials.length > 2 ? '17' : '21'}
             fontWeight="800"
             fontFamily="system-ui, -apple-system, sans-serif"
             letterSpacing="-0.5px"
@@ -274,6 +279,9 @@ export function TeamCrest({ src, name, abbreviation, color = '#2563EB', size = '
       referrerPolicy="no-referrer"
       onLoad={() => {
         loadedRef.current = true;
+        if (stage === 'proxy' || stage === 'resolved_proxy') {
+          markLogoProxySuccess();
+        }
       }}
       onError={advanceStage}
       className={`${SIZE_CLASSES[size]} block object-contain shrink-0 select-none`}
