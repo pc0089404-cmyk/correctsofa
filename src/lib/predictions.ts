@@ -62,6 +62,19 @@ export function getClubStrength(name: string): number | null {
   return null;
 }
 
+/**
+ * Returns true for newly introduced teams/sources (v2.5 multi-source providers
+ * or clubs not in the original pre-v2.5 club database). Existing "old" teams
+ * keep the classic prediction engine; only "new" teams use the v2.5 model.
+ */
+export function isNewTeamMatch(match: MatchItem): boolean {
+  const id = String(match?.id || '');
+  if (/^(hl_|rp_|tsdb[-_]|gsearch-)/.test(id)) return true;
+  const hKnown = getClubStrength(match?.home?.name || '') !== null;
+  const aKnown = getClubStrength(match?.away?.name || '') !== null;
+  return !hKnown && !aKnown;
+}
+
 function parseFormScore(form: string): { score: number; hasData: boolean } {
   if (!form || typeof form !== 'string') return { score: 0.5, hasData: false };
   const clean = form.toUpperCase().replace(/[^WDL]/g, '').slice(-5);
@@ -258,29 +271,37 @@ function pickCoherentFullTime(
   curA: number,
   remH: number,
   remA: number,
-  preHeadline?: ScoreOption
+  preHeadline?: ScoreOption,
+  useNewModel = false
 ): ScoreOption {
   if (!isLive) {
-    const edge = lambdaH - lambdaA;
-    // Calibrate options with realistic goal-share weighting (prevents naive Poisson 1-0 / 0-0 bias)
-    const weighted = fullTimeOptions
-      .map((opt) => {
-        let w = opt.probability;
-        const tot = opt.home + opt.away;
-        if (lambdaH + lambdaA >= 2.3 && tot === 0) w *= 0.55;
-        if (lambdaH >= 1.05 && lambdaA >= 0.92 && opt.home >= 1 && opt.away >= 1) {
-          w *= 1.24; // Both sides carry strong scoring xG -> favor BTTS scorelines like 2-1 / 1-1 / 1-2
-        }
-        if (edge >= 0.4 && opt.home <= opt.away) w *= 0.5;
-        if (edge <= -0.4 && opt.away <= opt.home) w *= 0.5;
-        return { opt, w };
-      })
-      .sort((a, b) => b.w - a.w);
+    if (useNewModel) {
+      // New v2.5 model (for new teams only): true unbiased bivariate Poisson 0..6
+      const sorted = [...fullTimeOptions].sort((a, b) => b.probability - a.probability);
+      if (sorted.length > 0) return sorted[0];
+      const h = Math.min(6, Math.max(0, Math.round(lambdaH)));
+      const a = Math.min(6, Math.max(0, Math.round(lambdaA)));
+      return { home: h, away: a, label: `${h} - ${a}`, probability: 12 };
+    }
 
-    if (weighted.length > 0) return weighted[0].opt;
+    // Classic prediction model (restored for old/existing teams)
+    const totalXg = lambdaH + lambdaA;
+    const edge = lambdaH - lambdaA;
+    const scored = fullTimeOptions.map((o) => {
+      let w = o.probability;
+      const tot = o.home + o.away;
+      if (totalXg >= 2.25 && tot === 0) w *= 0.48;
+      if (lambdaH >= 0.85 && lambdaA >= 0.68 && o.home >= 1 && o.away >= 1) w *= 1.24;
+      if (edge >= 0.42 && o.home <= o.away) w *= 0.5;
+      if (edge <= -0.42 && o.away <= o.home) w *= 0.5;
+      if (edge >= 0.7 && o.home - o.away >= 2) w *= 1.18;
+      if (edge <= -0.7 && o.away - o.home >= 2) w *= 1.18;
+      return { o, w };
+    }).sort((a, b) => b.w - a.w);
+    if (scored.length > 0) return scored[0].o;
     const h = Math.min(5, Math.max(0, Math.round(lambdaH)));
     const a = Math.min(5, Math.max(0, Math.round(lambdaA)));
-    return fullTimeOptions.find((o) => o.home === h && o.away === a) || fullTimeOptions[0];
+    return { home: h, away: a, label: `${h} - ${a}`, probability: 12 };
   }
 
   // Live In-Play: prevent collapsing pre-match 2-1 down to 1-0 at HT simply because P(0,0) > P(1,1)!
@@ -372,9 +393,10 @@ export function computeMatchPrediction(match: MatchItem): MatchPrediction {
   const expected2HHome = Math.round(base.lambdaH * 0.56 * 100) / 100;
   const expected2HAway = Math.round(base.lambdaA * 0.56 * 100) / 100;
 
-  // Fixed pre-match score matrix & options
-  const preFtMatrix = buildScoreMatrix(base.lambdaH, base.lambdaA, 5);
-  const preFtOptions = topScoresFromMatrix(preFtMatrix, 0, 0, 8);
+  const useNewModel = isNewTeamMatch(match);
+  // Old teams keep the classic 0..5 matrix & coherent scoring; new teams use v2.5 0..6 unbiased Poisson
+  const preFtMatrix = buildScoreMatrix(base.lambdaH, base.lambdaA, useNewModel ? 6 : 5);
+  const preFtOptions = topScoresFromMatrix(preFtMatrix, 0, 0, useNewModel ? 10 : 8);
   const preHeadlineFt = pickCoherentFullTime(
     base.lambdaH,
     base.lambdaA,
@@ -383,7 +405,9 @@ export function computeMatchPrediction(match: MatchItem): MatchPrediction {
     0,
     0,
     base.lambdaH,
-    base.lambdaA
+    base.lambdaA,
+    undefined,
+    useNewModel
   );
 
   const fullTimePick = preHeadlineFt;
@@ -602,6 +626,30 @@ export function computeMatchPrediction(match: MatchItem): MatchPrediction {
   const mSum = baseMatrix4.flat().reduce((acc, v) => acc + v, 0) || 1;
   const matrix = baseMatrix4.map((row) => row.map((v) => Math.round((v / mSum) * 1000) / 10));
 
+  const dataUsed: string[] = [];
+  const dataMissing: string[] = [];
+  const hasHomeForm = Boolean(match.home.form && /[WDL]/i.test(match.home.form));
+  const hasAwayForm = Boolean(match.away.form && /[WDL]/i.test(match.away.form));
+  const hasRecord = Boolean(
+    (match.home.record && /\d+-\d+-\d+/.test(match.home.record)) ||
+    (match.away.record && /\d+-\d+-\d+/.test(match.away.record))
+  );
+  const hasOdds = Boolean(match.odds?.homeMoneyline || match.odds?.overUnderLine);
+  const hasClubRating = getClubStrength(match.home.name) !== null || getClubStrength(match.away.name) !== null;
+  if (hasOdds) dataUsed.push('Market odds'); else dataMissing.push('Bookmaker odds');
+  if (hasHomeForm || hasAwayForm) dataUsed.push('Recent form'); else dataMissing.push('Recent form');
+  if (hasRecord) dataUsed.push('Season record'); else dataMissing.push('Home/away record');
+  if (hasClubRating) dataUsed.push('Club rating baseline'); else dataMissing.push('Historical club rating');
+  dataMissing.push('H2H / lineups / injuries (open match to load)');
+  const insufficientData = useNewModel && !hasOdds && !hasHomeForm && !hasAwayForm && !hasRecord && !hasClubRating;
+  const confidenceLevel: MatchPrediction['confidenceLevel'] = insufficientData
+    ? 'Unavailable'
+    : dataUsed.length >= 3
+      ? 'High'
+      : dataUsed.length === 2
+        ? 'Medium'
+        : 'Low';
+
   const rawPred: MatchPrediction = {
     expectedHome: Math.round(base.lambdaH * 100) / 100,
     expectedAway: Math.round(base.lambdaA * 100) / 100,
@@ -643,6 +691,11 @@ export function computeMatchPrediction(match: MatchItem): MatchPrediction {
     modelSource,
     isLiveAdjusted,
     lockedFirstHalf,
+    dataUsed,
+    dataMissing,
+    confidenceLevel,
+    insufficientData,
+    predictionModel: useNewModel ? 'v2.5' : 'classic',
   };
 
   return reconcilePredictionMarkets(rawPred, match);

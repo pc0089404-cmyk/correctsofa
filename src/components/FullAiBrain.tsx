@@ -22,7 +22,7 @@ import {
   MatchIncident,
   MatchItem,
 } from '../types';
-import { computeMatchPrediction, computeSetPiecePredictions } from '../lib/predictions';
+import { computeMatchPrediction, computeSetPiecePredictions, isNewTeamMatch } from '../lib/predictions';
 import { safeFetchJson } from '../lib/localAuth';
 
 export const FULL_AI_MODELS: FullAiModel[] = [
@@ -150,7 +150,7 @@ function alignAiResultWithScore(res: FullAiAnalysisResult, match: MatchItem): Fu
       return pick;
     }
 
-    if (pick.category === 'Goals') {
+    if (pick.category === 'Goals' && /^ou\d+$/i.test(pick.id)) {
       const lineMatch = pick.market.match(/(\d+\.?\d*)/);
       if (lineMatch) {
         const line = Number.parseFloat(lineMatch[1]);
@@ -171,7 +171,7 @@ function alignAiResultWithScore(res: FullAiAnalysisResult, match: MatchItem): Fu
       return pick;
     }
 
-    if (pick.category === 'Full-Time' && pick.side !== expectedWinner) {
+    if (pick.id === 'ft' && pick.side !== expectedWinner) {
       changed = true;
       const prob = Math.max(52, Math.min(78, pick.probability));
       return {
@@ -188,7 +188,7 @@ function alignAiResultWithScore(res: FullAiAnalysisResult, match: MatchItem): Fu
       };
     }
 
-    if (pick.category === '1st Half' && expected1hWinner && pick.side !== expected1hWinner) {
+    if (pick.id === '1h' && expected1hWinner && pick.side !== expected1hWinner) {
       changed = true;
       const prob = Math.max(48, Math.min(74, pick.probability));
       return {
@@ -217,8 +217,8 @@ function loadSavedAi(matchId: string, modelId: string, match?: MatchItem): FullA
     const raw = window.localStorage.getItem(getSavedAiKey(matchId, modelId));
     if (!raw) return null;
     const parsed = JSON.parse(raw) as FullAiAnalysisResult;
-    if (!parsed?.picks?.length) return null;
-    const aligned = match ? alignAiResultWithScore(parsed, match) : parsed;
+    if (!parsed?.picks?.length && !parsed?.insufficientData) return null;
+    const aligned = match && !parsed.insufficientData ? alignAiResultWithScore(parsed, match) : parsed;
     if (aligned !== parsed) {
       saveAiResult(matchId, modelId, aligned);
     }
@@ -233,8 +233,8 @@ function loadLatestSavedAi(matchId: string, match?: MatchItem): FullAiAnalysisRe
     const raw = window.localStorage.getItem(getLatestAiKey(matchId));
     if (!raw) return null;
     const parsed = JSON.parse(raw) as FullAiAnalysisResult;
-    if (!parsed?.picks?.length) return null;
-    const aligned = match ? alignAiResultWithScore(parsed, match) : parsed;
+    if (!parsed?.picks?.length && !parsed?.insufficientData) return null;
+    const aligned = match && !parsed.insufficientData ? alignAiResultWithScore(parsed, match) : parsed;
     if (aligned !== parsed && parsed.modelId) {
       saveAiResult(matchId, parsed.modelId, aligned);
     }
@@ -257,10 +257,36 @@ function buildLocalFallbackAnalysis(
   match: MatchItem,
   model: FullAiModel,
   homeLineup: LineupPlayer[],
-  awayLineup: LineupPlayer[]
+  awayLineup: LineupPlayer[],
+  consensusFtScore?: string | null,
+  consensusHtScore?: string | null
 ): FullAiAnalysisResult {
   const pred = computeMatchPrediction(match);
   const sp = computeSetPiecePredictions(match, pred);
+  if (pred.insufficientData) {
+    return {
+      matchId: match.id,
+      homeName: match.home.name,
+      awayName: match.away.name,
+      modelId: model.id,
+      modelName: model.name,
+      modelStars: model.stars,
+      modelFocus: model.specialty,
+      summary: `Prediction unavailable for ${match.home.shortName} vs ${match.away.shortName} because there is not enough verified form, standings, H2H, or lineup data from our sources yet.`,
+      predictedFullTime: '',
+      predictedFirstHalf: '',
+      expectedCorners: sp.expectedCorners,
+      expectedGoalKicks: sp.expectedGoalKicks,
+      picks: [],
+      playerProps: [],
+      analyzedAt: new Date().toISOString(),
+      realSquadVerified: false,
+      dataUsed: pred.dataUsed || [],
+      dataMissing: pred.dataMissing || ['Recent form stats', 'Standings / home-away record', 'Head-to-head history', 'Confirmed lineups'],
+      confidenceLevel: 'Unavailable',
+      insufficientData: true,
+    };
+  }
   const biasMap: Record<string, { goal: number; corner: number; btts: number }> = {
     auto: { goal: 0, corner: 0, btts: 0 },
     gemini: { goal: 4, corner: 0.4, btts: 3 },
@@ -432,6 +458,10 @@ function buildLocalFallbackAnalysis(
     ...extractLineupPlayers(match.away.name, 'away', awayLineup, pred.expectedAway),
   ].sort((a, b) => b.probability - a.probability);
 
+  const isNew = isNewTeamMatch(match);
+  const unifiedFt = (isNew ? (consensusFtScore || pred.fullTimePick.label) : pred.fullTimePick.label).replace(/\s+/g, '');
+  const unifiedHt = (isNew ? (consensusHtScore || pred.firstHalfPick.label) : pred.firstHalfPick.label).replace(/\s+/g, '');
+
   return alignAiResultWithScore({
     matchId: match.id,
     homeName: match.home.name,
@@ -440,15 +470,22 @@ function buildLocalFallbackAnalysis(
     modelName: model.name,
     modelStars: model.stars,
     modelFocus: model.specialty,
-    summary: `${model.name} projects ${match.home.shortName} ${pred.fullTimePick.label.replace(/\s+/g, '')} ${match.away.shortName} (1H ${pred.firstHalfPick.label.replace(/\s+/g, '')}). ${model.specialty}. Expected ${adjCorners} corners and ${adjGk} goal kicks.`,
-    predictedFullTime: pred.fullTimePick.label.replace(/\s+/g, ''),
-    predictedFirstHalf: pred.firstHalfPick.label.replace(/\s+/g, ''),
+    summary: isNew
+      ? `${model.name} projects ${match.home.shortName} ${unifiedFt} ${match.away.shortName} (1H ${unifiedHt}). ${model.specialty}. Expected ${adjCorners} corners and ${adjGk} goal kicks. Football outcomes carry uncertainty and no prediction is risk-free.`
+      : `${model.name} projects ${match.home.shortName} ${unifiedFt} ${match.away.shortName} (1H ${unifiedHt}). ${model.specialty}. Expected ${adjCorners} corners and ${adjGk} goal kicks.`,
+    predictedFullTime: unifiedFt,
+    predictedFirstHalf: unifiedHt,
     expectedCorners: adjCorners,
     expectedGoalKicks: adjGk,
     picks,
     playerProps,
     analyzedAt: new Date().toISOString(),
     realSquadVerified: playerProps.length > 0,
+    dataUsed: pred.dataUsed || [],
+    dataMissing: pred.dataMissing || [],
+    confidenceLevel: pred.confidenceLevel || 'Low',
+    insufficientData: isNew ? Boolean(pred.insufficientData) : false,
+    predictionModel: isNew ? 'v2.5' : 'classic',
   }, match);
 }
 
@@ -463,13 +500,24 @@ function gradePick(
   const ftA = match.away.score;
   const ftTotal = ftH + ftA;
 
-  if (pick.category === 'Goals') {
+  if (pick.category === 'Goals' && /^ou\d+$/i.test(pick.id)) {
     const numMatch = pick.market.match(/(\d+\.?\d*)/);
     if (!numMatch) return null;
     const line = Number.parseFloat(numMatch[1]);
     if (pick.side === 'OVER') return ftTotal > line ? 'WIN' : 'LOSE';
     if (pick.side === 'UNDER') return ftTotal < line ? 'WIN' : 'LOSE';
     return null;
+  }
+
+  if (pick.id === 'team_h15') {
+    return pick.side === 'OVER' ? (ftH > 1.5 ? 'WIN' : 'LOSE') : ftH < 1.5 ? 'WIN' : 'LOSE';
+  }
+  if (pick.id === 'team_a05') {
+    return pick.side === 'OVER' ? (ftA > 0.5 ? 'WIN' : 'LOSE') : ftA < 0.5 ? 'WIN' : 'LOSE';
+  }
+  if (pick.id === 'odd_even') {
+    const isOdd = ftTotal % 2 === 1;
+    return pick.side === 'OVER' ? (isOdd ? 'WIN' : 'LOSE') : !isOdd ? 'WIN' : 'LOSE';
   }
 
   if (pick.category === 'BTTS') {
@@ -479,9 +527,19 @@ function gradePick(
     return null;
   }
 
-  if (pick.category === 'Full-Time') {
+  if (pick.id === 'ft') {
     const actual: '1' | 'X' | '2' = ftH > ftA ? '1' : ftA > ftH ? '2' : 'X';
     return pick.side === actual ? 'WIN' : 'LOSE';
+  }
+  if (pick.id === 'dnb') {
+    if (ftH === ftA) return null;
+    const actual: '1' | '2' = ftH > ftA ? '1' : '2';
+    return pick.side === actual ? 'WIN' : 'LOSE';
+  }
+  if (pick.id === 'wtn') {
+    if (pick.side === '1') return ftH > 0 && ftA === 0 ? 'WIN' : 'LOSE';
+    if (pick.side === '2') return ftA > 0 && ftH === 0 ? 'WIN' : 'LOSE';
+    return null;
   }
 
   if (pick.category === 'Double Chance') {
@@ -500,6 +558,12 @@ function gradePick(
     const a1 = Number.parseInt(aStr, 10);
     if (!Number.isFinite(h1) || !Number.isFinite(a1)) return null;
     const actual1: '1' | 'X' | '2' = h1 > a1 ? '1' : a1 > h1 ? '2' : 'X';
+    if (pick.id === '1hdc') {
+      if (pick.side === '1X') return actual1 === '1' || actual1 === 'X' ? 'WIN' : 'LOSE';
+      if (pick.side === 'X2') return actual1 === '2' || actual1 === 'X' ? 'WIN' : 'LOSE';
+      if (pick.side === '12') return actual1 === '1' || actual1 === '2' ? 'WIN' : 'LOSE';
+      return null;
+    }
     return pick.side === actual1 ? 'WIN' : 'LOSE';
   }
 
@@ -578,6 +642,8 @@ interface FullAiBrainProps {
   tracker?: LiveSetPieceTracker;
   incidents?: MatchIncident[];
   lockedFirstHalf?: string | null;
+  consensusFtScore?: string | null;
+  consensusHtScore?: string | null;
 }
 
 export function FullAiBrain({
@@ -587,6 +653,8 @@ export function FullAiBrain({
   tracker,
   incidents = [],
   lockedFirstHalf = null,
+  consensusFtScore = null,
+  consensusHtScore = null,
 }: FullAiBrainProps) {
   const [selectedModelId, setSelectedModelId] = useState<string>('auto');
   const [pickerOpen, setPickerOpen] = useState(false);
@@ -646,6 +714,8 @@ export function FullAiBrain({
           modelId: selectedModel.id,
           homeLineup,
           awayLineup,
+          consensusFtScore: isNewTeamMatch(match) ? (consensusFtScore || undefined) : undefined,
+          consensusHtScore: isNewTeamMatch(match) ? (consensusHtScore || undefined) : undefined,
         }),
       }
     );
@@ -656,15 +726,15 @@ export function FullAiBrain({
     try {
       const [, apiRes] = await Promise.all([minDelay, apiPromise]);
       let finalRes: FullAiAnalysisResult;
-      if (apiRes.isJson && apiRes.ok && apiRes.data?.picks?.length) {
-        finalRes = alignAiResultWithScore(apiRes.data, match);
+      if (apiRes.isJson && apiRes.ok && (apiRes.data?.picks?.length || apiRes.data?.insufficientData)) {
+        finalRes = apiRes.data.insufficientData ? apiRes.data : alignAiResultWithScore(apiRes.data, match);
       } else {
-        finalRes = buildLocalFallbackAnalysis(match, selectedModel, homeLineup, awayLineup);
+        finalRes = buildLocalFallbackAnalysis(match, selectedModel, homeLineup, awayLineup, consensusFtScore, consensusHtScore);
       }
       setResult(finalRes);
       saveAiResult(match.id, selectedModel.id, finalRes);
     } catch {
-      const fb = buildLocalFallbackAnalysis(match, selectedModel, homeLineup, awayLineup);
+      const fb = buildLocalFallbackAnalysis(match, selectedModel, homeLineup, awayLineup, consensusFtScore, consensusHtScore);
       setResult(fb);
       saveAiResult(match.id, selectedModel.id, fb);
     } finally {
@@ -867,6 +937,21 @@ export function FullAiBrain({
             </div>
 
             <div className="flex flex-wrap items-center gap-2">
+              {result.predictionModel === 'v2.5' && result.confidenceLevel && (
+                <div
+                  className={`inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full border text-[11px] font-bold ${
+                    result.confidenceLevel === 'High'
+                      ? 'bg-[#10B981]/15 border-[#10B981]/35 text-[#34D399]'
+                      : result.confidenceLevel === 'Medium'
+                        ? 'bg-[#06B6D4]/15 border-[#06B6D4]/35 text-[#22D3EE]'
+                        : result.confidenceLevel === 'Unavailable'
+                          ? 'bg-[#F43F5E]/15 border-[#F43F5E]/35 text-[#FDA4AF]'
+                          : 'bg-[#F59E0B]/15 border-[#F59E0B]/35 text-[#FBBF24]'
+                  }`}
+                >
+                  <span>Confidence: {result.confidenceLevel}</span>
+                </div>
+              )}
               {result.googleGrounded && (
                 <div className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full bg-[#06B6D4]/15 border border-[#06B6D4]/35 text-[#22D3EE] text-[11px] font-bold">
                   <Globe className="w-3.5 h-3.5 shrink-0" />
@@ -884,42 +969,71 @@ export function FullAiBrain({
               {result.summary}
             </p>
 
-            <div className="grid grid-cols-2 sm:grid-cols-4 gap-2.5 pt-1">
-              <div className="rounded-xl bg-gradient-to-br from-[#4F6DF5]/20 to-[#7C3AED]/20 border border-[#8B5CF6]/40 p-3 text-center min-w-0">
-                <span className="block text-[10.5px] text-[#C4B5FD] font-semibold">Full-Time</span>
-                <span className="block text-[17px] font-mono-num font-extrabold text-white mt-0.5">
-                  {result.predictedFullTime}
-                </span>
-                {isPost && (
-                  <span className={`inline-block mt-1 text-[10px] font-extrabold ${ftExactWon ? 'text-[#34D399]' : 'text-[#FDA4AF]'}`}>
-                    {ftExactWon ? 'WIN' : `LOSE (${ftResultStr})`}
+            {result.insufficientData ? (
+              <div className="rounded-xl bg-[#F43F5E]/10 border border-[#F43F5E]/35 p-4 text-center space-y-1">
+                <p className="text-[14px] font-bold text-[#FDA4AF]">
+                  Prediction unavailable for this match
+                </p>
+                <p className="text-[12px] text-[#CBD5E1]">
+                  Not enough verified stats, form, H2H, or lineup data from our sources yet. Check back closer to kickoff.
+                </p>
+              </div>
+            ) : (
+              <div className="grid grid-cols-2 sm:grid-cols-4 gap-2.5 pt-1">
+                <div className="rounded-xl bg-gradient-to-br from-[#4F6DF5]/20 to-[#7C3AED]/20 border border-[#8B5CF6]/40 p-3 text-center min-w-0">
+                  <span className="block text-[10.5px] text-[#C4B5FD] font-semibold">Full-Time</span>
+                  <span className="block text-[17px] font-mono-num font-extrabold text-white mt-0.5">
+                    {result.predictedFullTime}
                   </span>
-                )}
-              </div>
-              <div className="rounded-xl bg-[#10B981]/10 border border-[#10B981]/35 p-3 text-center min-w-0">
-                <span className="block text-[10.5px] text-[#34D399] font-semibold">1st Half</span>
-                <span className="block text-[17px] font-mono-num font-extrabold text-white mt-0.5">
-                  {result.predictedFirstHalf}
-                </span>
-                {isPost && htResultStr && (
-                  <span className={`inline-block mt-1 text-[10px] font-extrabold ${htExactWon ? 'text-[#34D399]' : 'text-[#FDA4AF]'}`}>
-                    {htExactWon ? 'WIN' : `LOSE (${htResultStr})`}
+                  {isPost && (
+                    <span className={`inline-block mt-1 text-[10px] font-extrabold ${ftExactWon ? 'text-[#34D399]' : 'text-[#FDA4AF]'}`}>
+                      {ftExactWon ? 'WIN' : `LOSE (${ftResultStr})`}
+                    </span>
+                  )}
+                </div>
+                <div className="rounded-xl bg-[#10B981]/10 border border-[#10B981]/35 p-3 text-center min-w-0">
+                  <span className="block text-[10.5px] text-[#34D399] font-semibold">1st Half</span>
+                  <span className="block text-[17px] font-mono-num font-extrabold text-white mt-0.5">
+                    {result.predictedFirstHalf}
                   </span>
-                )}
+                  {isPost && htResultStr && (
+                    <span className={`inline-block mt-1 text-[10px] font-extrabold ${htExactWon ? 'text-[#34D399]' : 'text-[#FDA4AF]'}`}>
+                      {htExactWon ? 'WIN' : `LOSE (${htResultStr})`}
+                    </span>
+                  )}
+                </div>
+                <div className="rounded-xl bg-[#06B6D4]/10 border border-[#06B6D4]/35 p-3 text-center min-w-0">
+                  <span className="block text-[10.5px] text-[#22D3EE] font-semibold">Exp Corners</span>
+                  <span className="block text-[17px] font-mono-num font-extrabold text-white mt-0.5">
+                    {result.expectedCorners}
+                  </span>
+                </div>
+                <div className="rounded-xl bg-[#F59E0B]/10 border border-[#F59E0B]/35 p-3 text-center min-w-0">
+                  <span className="block text-[10.5px] text-[#FBBF24] font-semibold">Exp Goal Kicks</span>
+                  <span className="block text-[17px] font-mono-num font-extrabold text-white mt-0.5">
+                    {result.expectedGoalKicks}
+                  </span>
+                </div>
               </div>
-              <div className="rounded-xl bg-[#06B6D4]/10 border border-[#06B6D4]/35 p-3 text-center min-w-0">
-                <span className="block text-[10.5px] text-[#22D3EE] font-semibold">Exp Corners</span>
-                <span className="block text-[17px] font-mono-num font-extrabold text-white mt-0.5">
-                  {result.expectedCorners}
-                </span>
+            )}
+
+            {/* Honest Data Transparency Panel (v2.5 new teams) */}
+            {result.predictionModel === 'v2.5' && ((result.dataUsed && result.dataUsed.length > 0) || (result.dataMissing && result.dataMissing.length > 0)) && (
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5 pt-2 border-t border-[#263354]">
+                <div className="rounded-xl bg-[#081512] border border-[#10B981]/25 p-3 space-y-1.5">
+                  <p className="text-[11px] font-bold uppercase tracking-wider text-[#34D399]">Data Used</p>
+                  <p className="text-[12px] text-[#CBD5E1] leading-snug">
+                    {result.dataUsed?.length ? result.dataUsed.join(' · ') : 'None verified yet'}
+                  </p>
+                </div>
+                <div className="rounded-xl bg-[#16120B] border border-[#F59E0B]/25 p-3 space-y-1.5">
+                  <p className="text-[11px] font-bold uppercase tracking-wider text-[#FBBF24]">Missing Data</p>
+                  <p className="text-[12px] text-[#CBD5E1] leading-snug">
+                    {result.dataMissing?.length ? result.dataMissing.join(' · ') : 'All key feeds available'}
+                  </p>
+                </div>
               </div>
-              <div className="rounded-xl bg-[#F59E0B]/10 border border-[#F59E0B]/35 p-3 text-center min-w-0">
-                <span className="block text-[10.5px] text-[#FBBF24] font-semibold">Exp Goal Kicks</span>
-                <span className="block text-[17px] font-mono-num font-extrabold text-white mt-0.5">
-                  {result.expectedGoalKicks}
-                </span>
-              </div>
-            </div>
+            )}
           </div>
 
           {/* Injury & Availability Notes */}
@@ -985,11 +1099,11 @@ export function FullAiBrain({
                 })}
               </div>
             </div>
-          ) : (
+          ) : !result.insufficientData ? (
             <div className="bg-[#0D1322] border border-[#263354] rounded-2xl p-4 text-[12.5px] text-[#94A3B8]">
               No player scorer props shown because exact uninjured starting scorers were not confirmed on the live feed for this fixture.
             </div>
-          )}
+          ) : null}
 
           {/* Categorised Bet Markets with Win % & Post-Match WIN / LOSE */}
           <div className="space-y-4">

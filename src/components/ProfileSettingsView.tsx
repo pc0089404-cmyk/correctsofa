@@ -1,5 +1,6 @@
 import { ChangeEvent, useEffect, useRef, useState } from 'react';
 import {
+  Activity,
   ArrowLeft,
   Bell,
   Bookmark,
@@ -45,8 +46,9 @@ import {
   SecurityLockConfig,
 } from '../lib/securityLock';
 import { SecuritySettingsView } from './SecuritySettingsView';
+import { ApiStatusView } from './ApiStatusView';
 
-type SettingsSubPage = 'hub' | 'personal' | 'sounds' | 'security' | 'about' | 'reset';
+type SettingsSubPage = 'hub' | 'personal' | 'sounds' | 'security' | 'apis' | 'about' | 'reset';
 
 interface ProfileSettingsViewProps {
   user: AppUser | null;
@@ -202,6 +204,10 @@ export function ProfileSettingsView({
     }
   };
 
+  if (subPage === 'apis') {
+    return <ApiStatusView onBack={() => setSubPage('hub')} />;
+  }
+
   if (subPage === 'security') {
     return (
       <div className="max-w-[780px] mx-auto px-4 sm:px-6 py-5 pb-32">
@@ -317,10 +323,17 @@ export function ProfileSettingsView({
                 Icon: Lock,
               },
               {
+                id: 'apis' as const,
+                title: 'API Status & Diagnostics',
+                desc: 'Highlightly, Live Football Data, TheSportsDB, limits & live test',
+                meta: 'Live Test',
+                Icon: Activity,
+              },
+              {
                 id: 'about' as const,
                 title: 'App Information',
                 desc: 'Version, live feeds, prediction engine & privacy',
-                meta: 'v2.0',
+                meta: 'v2.5',
                 Icon: Info,
               },
             ]).map(({ id, title, desc, meta, Icon }) => (
@@ -766,11 +779,11 @@ export function ProfileSettingsView({
           <div className="bg-[#0B0E14] border border-[#5C7CFA]/20 rounded-3xl divide-y divide-[#5C7CFA]/15 overflow-hidden">
             {[
               { label: 'App Name', value: 'CorrectSofa Live Scores & Predictions' },
-              { label: 'Version', value: '2.0 (Live Web Grounded)' },
-              { label: 'Live Football Feed', value: 'Global leagues, scores, VAR & lineups' },
-              { label: 'Prediction Engine', value: 'Highest-vote web consensus + Full AI' },
+              { label: 'Version', value: '2.5 (Multi-Source & Data-Grounded AI)' },
+              { label: 'Live Football Feed', value: 'Highlightly · RapidAPI · TheSportsDB · ESPN' },
+              { label: 'Prediction Engine', value: 'Unified Match Consensus + Real-Data AI' },
               { label: 'Injury Verification', value: 'Live news & active squad filtering' },
-              { label: 'Appearance', value: 'Obsidian Black & Electric Blue' },
+              { label: 'Appearance', value: 'Obsidian · Electric Blue · Emerald · Cyan' },
               { label: 'Local Privacy', value: 'Sounds, photo & lock stay on your phone' },
             ].map((row) => (
               <div key={row.label} className="px-5 py-4 flex items-center justify-between gap-4">

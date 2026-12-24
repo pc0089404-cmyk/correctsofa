@@ -61,13 +61,31 @@ const PHONE_PUSH_STORAGE_KEY = 'correctsofa-phone-push';
 const FIRED_SOON_KEY = 'correctsofa-fired-soon';
 
 let audioCtx: AudioContext | null = null;
+let masterBus: AudioNode | null = null;
 
 function getAudioContext(): AudioContext | null {
   if (typeof window === 'undefined') return null;
   const Ctx = window.AudioContext || (window as unknown as { webkitAudioContext?: typeof AudioContext }).webkitAudioContext;
   if (!Ctx) return null;
-  if (!audioCtx) audioCtx = new Ctx();
+  if (!audioCtx) {
+    audioCtx = new Ctx();
+    const compressor = audioCtx.createDynamicsCompressor();
+    compressor.threshold.setValueAtTime(-16, audioCtx.currentTime);
+    compressor.knee.setValueAtTime(18, audioCtx.currentTime);
+    compressor.ratio.setValueAtTime(6, audioCtx.currentTime);
+    compressor.attack.setValueAtTime(0.004, audioCtx.currentTime);
+    compressor.release.setValueAtTime(0.14, audioCtx.currentTime);
+    const boost = audioCtx.createGain();
+    boost.gain.setValueAtTime(1.85, audioCtx.currentTime);
+    boost.connect(compressor);
+    compressor.connect(audioCtx.destination);
+    masterBus = boost;
+  }
   return audioCtx;
+}
+
+function getAudioDest(ctx: AudioContext): AudioNode {
+  return masterBus || ctx.destination;
 }
 
 export function primeAudioContext(): void {
@@ -84,25 +102,37 @@ function playTone(
   freq: number,
   startOffset: number,
   duration: number,
-  gainVal = 0.22,
-  type: OscillatorType = 'sine',
+  gainVal = 0.34,
+  type: OscillatorType = 'triangle',
   endFreq?: number
 ) {
   const osc = ctx.createOscillator();
+  const harmonic = ctx.createOscillator();
   const gain = ctx.createGain();
+  const hGain = ctx.createGain();
   osc.type = type;
+  harmonic.type = 'sine';
   const t0 = ctx.currentTime + startOffset;
   osc.frequency.setValueAtTime(freq, t0);
+  harmonic.frequency.setValueAtTime(freq * 2, t0);
   if (endFreq !== undefined) {
     osc.frequency.exponentialRampToValueAtTime(Math.max(40, endFreq), t0 + duration);
+    harmonic.frequency.exponentialRampToValueAtTime(Math.max(80, endFreq * 2), t0 + duration);
   }
   gain.gain.setValueAtTime(0.0001, t0);
-  gain.gain.exponentialRampToValueAtTime(gainVal, t0 + 0.02);
+  gain.gain.exponentialRampToValueAtTime(Math.min(0.65, gainVal), t0 + 0.015);
   gain.gain.exponentialRampToValueAtTime(0.0001, t0 + duration);
+  hGain.gain.setValueAtTime(0.0001, t0);
+  hGain.gain.exponentialRampToValueAtTime(Math.min(0.28, gainVal * 0.38), t0 + 0.015);
+  hGain.gain.exponentialRampToValueAtTime(0.0001, t0 + duration * 0.85);
   osc.connect(gain);
-  gain.connect(ctx.destination);
+  harmonic.connect(hGain);
+  gain.connect(getAudioDest(ctx));
+  hGain.connect(getAudioDest(ctx));
   osc.start(t0);
+  harmonic.start(t0);
   osc.stop(t0 + duration + 0.04);
+  harmonic.stop(t0 + duration + 0.04);
 }
 
 function playCrowdNoise(ctx: AudioContext, startOffset: number, duration: number, peakGain = 0.14) {
@@ -131,12 +161,12 @@ function playCrowdNoise(ctx: AudioContext, startOffset: number, duration: number
 
   source.connect(filter);
   filter.connect(gain);
-  gain.connect(ctx.destination);
+  gain.connect(getAudioDest(ctx));
   source.start(t0);
   source.stop(t0 + duration + 0.05);
 }
 
-function playWhistleBurst(ctx: AudioContext, startOffset: number, duration: number, freq = 2620, gainVal = 0.09) {
+function playWhistleBurst(ctx: AudioContext, startOffset: number, duration: number, freq = 2620, gainVal = 0.16) {
   // Subtle pea-whistle warble using FM oscillator
   const carrier = ctx.createOscillator();
   const lfo = ctx.createOscillator();
@@ -159,7 +189,7 @@ function playWhistleBurst(ctx: AudioContext, startOffset: number, duration: numb
   amp.gain.exponentialRampToValueAtTime(0.0001, t0 + duration);
 
   carrier.connect(amp);
-  amp.connect(ctx.destination);
+  amp.connect(getAudioDest(ctx));
   carrier.start(t0);
   lfo.start(t0);
   carrier.stop(t0 + duration + 0.03);

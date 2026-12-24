@@ -1904,9 +1904,15 @@ export default function App() {
                 ) : groupedLeagues.length === 0 ? (
                   <div className="bg-[#0B0E14] border border-[#5C7CFA]/20 rounded-3xl p-10 text-center space-y-3">
                     <Star className="w-7 h-7 text-[#5C7CFA]/50 mx-auto" />
-                    <p className="text-[14.5px] font-bold text-white">No matches in this view</p>
-                    <p className="text-[12.5px] text-[#8E94A0]">
-                      Try another date or search any club above (e.g. PSG).
+                    <p className="text-[14.5px] font-bold text-white">
+                      {isViewingToday && !searchQuery.trim() && filter === 'all' && selectedLeague === 'all'
+                        ? 'No matches found for today'
+                        : 'No matches in this view'}
+                    </p>
+                    <p className="text-[12.5px] text-[#94A3B8]">
+                      {isViewingToday && !searchQuery.trim() && filter === 'all' && selectedLeague === 'all'
+                        ? 'No scheduled worldwide fixtures were returned from our live sources for today. Try checking another date or search any team.'
+                        : 'Try another date or search any club, league, or player above.'}
                     </p>
                     <button
                       type="button"

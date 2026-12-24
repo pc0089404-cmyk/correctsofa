@@ -113,6 +113,11 @@ export interface MatchPrediction {
   modelSource: 'Market Odds + Form' | 'Form & Record Model' | 'Live In-Play Model';
   isLiveAdjusted: boolean;
   lockedFirstHalf: string | null;
+  dataUsed?: string[];
+  dataMissing?: string[];
+  confidenceLevel?: 'High' | 'Medium' | 'Low' | 'Unavailable';
+  insufficientData?: boolean;
+  predictionModel?: 'classic' | 'v2.5';
 }
 
 export interface TeamSearchResult {
@@ -121,6 +126,52 @@ export interface TeamSearchResult {
   subtitle: string;
   leagueSlug: string;
   logo: string;
+}
+
+export interface PlayerSearchResult {
+  id: string;
+  name: string;
+  team: string;
+  position: string;
+  nationality: string;
+  photo: string;
+  source?: string;
+}
+
+export interface LeagueSearchResult {
+  id: string;
+  slug: string;
+  name: string;
+  country: string;
+  logo: string;
+  source?: string;
+}
+
+export interface ProviderStatusItem {
+  id: string;
+  name: string;
+  priority: number;
+  configured: boolean;
+  keyEnvVar: string | null;
+  mode: 'live_key' | 'public_free' | 'missing_key';
+  status: 'ok' | 'unconfigured' | 'cooldown' | 'limit_reached' | 'error';
+  requestsUsed: number;
+  requestsLimit: number | null;
+  requestsRemaining: number | null;
+  reserveThreshold: number;
+  lastCheckedAt: string | null;
+  lastSuccessAt: string | null;
+  lastMatchCount: number;
+  lastLatencyMs: number | null;
+  lastError: string | null;
+  docsBaseUrl: string;
+}
+
+export interface ProviderStatusReport {
+  fallbackOrder: string[];
+  checkedAt: string;
+  cache: { dailyEntries: number; playerEntries: number; leagueEntries: number };
+  providers: ProviderStatusItem[];
 }
 
 export interface WebsiteVote {
@@ -337,5 +388,10 @@ export interface FullAiAnalysisResult {
   webInsights?: string[];
   injuryNotes?: string[];
   realSquadVerified?: boolean;
+  dataUsed?: string[];
+  dataMissing?: string[];
+  confidenceLevel?: 'High' | 'Medium' | 'Low' | 'Unavailable';
+  insufficientData?: boolean;
+  predictionModel?: 'classic' | 'v2.5';
 }
 

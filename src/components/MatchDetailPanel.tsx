@@ -727,6 +727,44 @@ export function MatchDetailPanel({
                   )}
                 </>
               )}
+              {alignedPred.predictionModel === 'v2.5' && (alignedPred.confidenceLevel || alignedPred.dataUsed?.length || alignedPred.dataMissing?.length) && (
+                <div className="pt-3 border-t border-[#263354] space-y-2">
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <span className="text-[11px] font-bold uppercase tracking-wider text-[#94A3B8]">Data Transparency</span>
+                    {alignedPred.confidenceLevel && (
+                      <span
+                        className={`px-2.5 py-0.5 rounded-full border text-[10.5px] font-bold ${
+                          alignedPred.confidenceLevel === 'High'
+                            ? 'bg-[#10B981]/15 border-[#10B981]/35 text-[#34D399]'
+                            : alignedPred.confidenceLevel === 'Medium'
+                              ? 'bg-[#06B6D4]/15 border-[#06B6D4]/35 text-[#22D3EE]'
+                              : alignedPred.confidenceLevel === 'Unavailable'
+                                ? 'bg-[#F43F5E]/15 border-[#F43F5E]/35 text-[#FDA4AF]'
+                                : 'bg-[#F59E0B]/15 border-[#F59E0B]/35 text-[#FBBF24]'
+                        }`}
+                      >
+                        Confidence: {alignedPred.confidenceLevel}
+                      </span>
+                    )}
+                  </div>
+                  {alignedPred.insufficientData ? (
+                    <div className="rounded-xl bg-[#F43F5E]/10 border border-[#F43F5E]/30 px-3.5 py-2.5 text-[12px] text-[#FDA4AF]">
+                      Prediction unavailable for this match — not enough verified data from our sources yet.
+                    </div>
+                  ) : (
+                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-2 text-[11.5px]">
+                      <div className="rounded-xl bg-[#081512] border border-[#10B981]/20 px-3 py-2 text-[#CBD5E1]">
+                        <span className="font-bold text-[#34D399]">Used: </span>
+                        {alignedPred.dataUsed?.length ? alignedPred.dataUsed.join(', ') : 'Basic match info'}
+                      </div>
+                      <div className="rounded-xl bg-[#16120B] border border-[#F59E0B]/20 px-3 py-2 text-[#CBD5E1]">
+                        <span className="font-bold text-[#FBBF24]">Missing: </span>
+                        {alignedPred.dataMissing?.length ? alignedPred.dataMissing.join(', ') : 'None'}
+                      </div>
+                    </div>
+                  )}
+                </div>
+              )}
             </div>
 
             {/* Most Likely Exact Scores Matrix */}
@@ -1074,9 +1112,9 @@ export function MatchDetailPanel({
   };
 
   return (
-    <div className="bg-[#090E1A] text-white lg:border lg:border-[#263354] lg:rounded-3xl overflow-hidden flex flex-col min-h-[100dvh] lg:min-h-0">
+    <div className="bg-[#060A13] text-white lg:border lg:border-[#243252] lg:rounded-3xl overflow-hidden flex flex-col min-h-[100dvh] lg:min-h-0 shadow-[0_18px_50px_rgba(0,0,0,0.45)]">
       {/* Top Action Bar */}
-      <div className="sticky top-0 z-20 flex items-center justify-between px-4 py-3 bg-[#0A0F1C]/95 backdrop-blur-xl border-b border-[#263354]">
+      <div className="sticky top-0 z-20 flex items-center justify-between px-4 sm:px-5 py-3 bg-[#090F1E]/95 backdrop-blur-xl border-b border-[#22304F]">
         <div className="flex items-center gap-2">
           {onClose ? (
             <button
@@ -1127,9 +1165,14 @@ export function MatchDetailPanel({
         </div>
       </div>
 
-      {/* Hero Crest vs Crest Header */}
-      <div className="bg-gradient-to-b from-[#0E162B] to-[#0B1120] px-5 pt-5 pb-6 border-b border-[#263354]/60">
-        <div className="grid grid-cols-3 items-center gap-3">
+      {/* Hero Crest vs Crest Header (Sofascore-clean spacing) */}
+      <div className="bg-gradient-to-b from-[#0E1830] via-[#0B1224] to-[#080E1B] px-5 sm:px-7 pt-6 pb-7 border-b border-[#22304F]/70">
+        <div className="text-center mb-4">
+          <span className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full bg-[#131E36] border border-[#2A3B63] text-[11px] font-semibold text-[#94A3B8] max-w-full truncate">
+            {match.country} · {displayLeague}
+          </span>
+        </div>
+        <div className="grid grid-cols-3 items-center gap-4">
           <div className="flex flex-col items-center text-center min-w-0">
             <button
               type="button"
@@ -1545,6 +1588,8 @@ export function MatchDetailPanel({
             tracker={summary?.tracker}
             incidents={displayIncidents}
             lockedFirstHalf={prediction.lockedFirstHalf}
+            consensusFtScore={consensus?.ftConsensus?.score || null}
+            consensusHtScore={consensus?.htConsensus?.score || null}
           />
         )}
 

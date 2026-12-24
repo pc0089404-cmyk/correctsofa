@@ -7,10 +7,12 @@ import {
   Search,
   Shield,
   Sparkles,
+  Trophy,
+  User,
   X,
 } from 'lucide-react';
-import { MatchItem, TeamSearchResult } from '../types';
-import { fetchSearchWithFallback, fetchUniversalMatchSearchWithFallback } from '../lib/liveFallback';
+import { LeagueSearchResult, MatchItem, PlayerSearchResult, TeamSearchResult } from '../types';
+import { fetchRichSearchWithFallback, fetchUniversalMatchSearchWithFallback } from '../lib/liveFallback';
 import { getLiveHalfInfo } from '../lib/liveTime';
 import { MatchRow } from './MatchRow';
 import { TeamCrest } from './TeamCrest';
@@ -62,6 +64,8 @@ export function SearchPageView({
 }: SearchPageViewProps) {
   const inputRef = useRef<HTMLInputElement>(null);
   const [clubs, setClubs] = useState<TeamSearchResult[]>([]);
+  const [players, setPlayers] = useState<PlayerSearchResult[]>([]);
+  const [leagues, setLeagues] = useState<LeagueSearchResult[]>([]);
   const [remoteMatches, setRemoteMatches] = useState<MatchItem[]>([]);
   const [googleGrounded, setGoogleGrounded] = useState(false);
   const [searchingGlobal, setSearchingGlobal] = useState(false);
@@ -85,6 +89,8 @@ export function SearchPageView({
     const trimmed = query.trim();
     if (trimmed.length < 2) {
       setClubs([]);
+      setPlayers([]);
+      setLeagues([]);
       setRemoteMatches([]);
       setGoogleGrounded(false);
       setSearchingGlobal(false);
@@ -96,18 +102,22 @@ export function SearchPageView({
 
     const timer = window.setTimeout(async () => {
       try {
-        const [clubRes, matchRes] = await Promise.all([
-          fetchSearchWithFallback(trimmed),
+        const [richRes, matchRes] = await Promise.all([
+          fetchRichSearchWithFallback(trimmed),
           fetchUniversalMatchSearchWithFallback(trimmed, allMatches),
         ]);
         if (!cancelled) {
-          setClubs(clubRes);
+          setClubs(richRes.teams);
+          setPlayers(richRes.players);
+          setLeagues(richRes.leagues);
           setRemoteMatches(matchRes.matches);
           setGoogleGrounded(matchRes.googleGrounded);
         }
       } catch {
         if (!cancelled) {
           setClubs([]);
+          setPlayers([]);
+          setLeagues([]);
           setRemoteMatches([]);
         }
       } finally {
@@ -225,7 +235,7 @@ export function SearchPageView({
               type="text"
               value={query}
               onChange={(e) => onQueryChange(e.target.value)}
-              placeholder="Search any match, country, or e.g. PSG vs Liverpool last 2 days..."
+              placeholder="Search any match, team, league, or player..."
               className="w-full h-12 pl-12 pr-11 rounded-2xl bg-[#0F172A] border border-[#3B82F6]/35 focus:border-[#22D3EE] focus:outline-none text-[15px] font-medium text-white placeholder:text-[#7B88A8] transition-colors"
             />
             {hasQuery && (
@@ -374,7 +384,7 @@ export function SearchPageView({
         )}
 
         {/* Cool Searching Loading Screen - no written text */}
-        {hasQuery && searchingGlobal && totalDirectCount === 0 && clubs.length === 0 && (
+        {hasQuery && searchingGlobal && totalDirectCount === 0 && clubs.length === 0 && players.length === 0 && leagues.length === 0 && (
           <div className="py-20 flex flex-col items-center justify-center">
             <div className="relative w-16 h-16 flex items-center justify-center">
               <div className="absolute inset-0 rounded-full bg-gradient-to-tr from-[#38BDF8]/25 to-[#6366F1]/25 blur-xl animate-pulse" />
@@ -387,15 +397,15 @@ export function SearchPageView({
           </div>
         )}
 
-        {/* Empty state ONLY when search is finished, no matches found, AND no clubs found */}
-        {hasQuery && !searchingGlobal && totalDirectCount === 0 && clubs.length === 0 && (
+        {/* Empty state ONLY when search is finished and nothing was found across any source */}
+        {hasQuery && !searchingGlobal && totalDirectCount === 0 && clubs.length === 0 && players.length === 0 && leagues.length === 0 && (
           <div className="bg-[#0D1322] border border-[#24304D] rounded-2xl p-8 text-center flex items-center justify-center">
-            <div className="space-y-1">
-              <p className="text-[14.5px] font-semibold text-white">
-                No direct match found for &ldquo;{query.trim()}&rdquo;
+            <div className="space-y-1.5">
+              <p className="text-[15px] font-bold text-white">
+                Not available from our sources
               </p>
               <p className="text-[12.5px] text-[#94A3B8]">
-                Try checking spelling or search a club name to view its fixtures &amp; past results.
+                No matches, clubs, leagues, or players matched &ldquo;{query.trim()}&rdquo; across our cache and connected APIs.
               </p>
             </div>
           </div>
@@ -440,6 +450,83 @@ export function SearchPageView({
                     </span>
                   </div>
                   <ChevronRight className="w-5 h-5 text-[#818CF8] shrink-0" />
+                </button>
+              ))}
+            </div>
+          </section>
+        )}
+
+        {/* 5) Players */}
+        {hasQuery && players.length > 0 && (
+          <section className="space-y-3">
+            <div className="flex items-center gap-2 px-1">
+              <User className="w-4 h-4 text-[#22D3EE]" />
+              <h2 className="text-[15px] font-display font-bold text-white">
+                Players ({players.length})
+              </h2>
+            </div>
+
+            <div className="bg-[#0D1322] border border-[#24304D] rounded-2xl overflow-hidden divide-y divide-[#24304D]">
+              {players.map((pl) => (
+                <button
+                  key={`${pl.id}-${pl.name}`}
+                  type="button"
+                  onClick={() => onQueryChange(pl.team || pl.name)}
+                  className="w-full flex items-center gap-3.5 px-5 py-3.5 hover:bg-[#141D33] text-left transition-colors cursor-pointer"
+                >
+                  {pl.photo ? (
+                    <img
+                      src={pl.photo}
+                      alt={pl.name}
+                      className="w-11 h-11 rounded-full object-cover bg-[#161E35] border border-[#2D3B63] shrink-0"
+                    />
+                  ) : (
+                    <div className="w-11 h-11 rounded-full bg-[#161E35] border border-[#2D3B63] flex items-center justify-center text-[#22D3EE] shrink-0">
+                      <User className="w-5 h-5" />
+                    </div>
+                  )}
+                  <div className="min-w-0 flex-1">
+                    <p className="text-[15px] font-bold text-white truncate">{pl.name}</p>
+                    <p className="text-[12.5px] text-[#94A3B8] truncate">
+                      {[pl.team, pl.position, pl.nationality].filter(Boolean).join(' · ') || 'Football Player'}
+                    </p>
+                  </div>
+                  <ChevronRight className="w-4 h-4 text-[#22D3EE] shrink-0" />
+                </button>
+              ))}
+            </div>
+          </section>
+        )}
+
+        {/* 6) Leagues & Competitions */}
+        {hasQuery && leagues.length > 0 && (
+          <section className="space-y-3">
+            <div className="flex items-center gap-2 px-1">
+              <Trophy className="w-4 h-4 text-[#FBBF24]" />
+              <h2 className="text-[15px] font-display font-bold text-white">
+                Leagues ({leagues.length})
+              </h2>
+            </div>
+
+            <div className="bg-[#0D1322] border border-[#24304D] rounded-2xl overflow-hidden divide-y divide-[#24304D]">
+              {leagues.map((lg) => (
+                <button
+                  key={`${lg.id}-${lg.name}`}
+                  type="button"
+                  onClick={() => onQueryChange(lg.name)}
+                  className="w-full flex items-center gap-3.5 px-5 py-3.5 hover:bg-[#141D33] text-left transition-colors cursor-pointer"
+                >
+                  <TeamCrest
+                    src={lg.logo}
+                    name={lg.name}
+                    abbreviation={lg.name.slice(0, 3)}
+                    size="sm"
+                  />
+                  <div className="min-w-0 flex-1">
+                    <p className="text-[15px] font-bold text-white truncate">{lg.name}</p>
+                    <p className="text-[12.5px] text-[#94A3B8] truncate">{lg.country || 'World'}</p>
+                  </div>
+                  <ChevronRight className="w-4 h-4 text-[#FBBF24] shrink-0" />
                 </button>
               ))}
             </div>

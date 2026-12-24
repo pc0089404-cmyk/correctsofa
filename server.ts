@@ -5,6 +5,16 @@ import path from 'path';
 import { fileURLToPath } from 'url';
 import dotenv from 'dotenv';
 import { GoogleGenAI } from '@google/genai';
+import {
+  deduplicateMatches,
+  fetchHighlightlyContext,
+  fetchMultiProviderExtraMatches,
+  getProviderStatusReport,
+  recordEspnStatus,
+  runLiveProviderDiagnostics,
+  searchLeaguesAcrossSources,
+  searchPlayersAcrossSources,
+} from './src/server/providers.ts';
 
 dotenv.config();
 
@@ -566,7 +576,27 @@ async function startServer() {
 
   app.get('/api/version', (_req, res) => {
     res.setHeader('Cache-Control', 'no-store, no-cache, must-revalidate');
-    res.json({ buildId: APP_BUILD_ID });
+    res.json({ buildId: APP_BUILD_ID, version: '2.5.0' });
+  });
+
+  // Multi-source Football API status & live diagnostic endpoints (never exposes secret keys)
+  app.get('/api/providers/status', (_req, res) => {
+    res.setHeader('Cache-Control', 'no-store, no-cache, must-revalidate');
+    res.json(getProviderStatusReport());
+  });
+
+  app.post('/api/providers/test', async (req: Request, res: Response) => {
+    try {
+      res.setHeader('Cache-Control', 'no-store, no-cache, must-revalidate');
+      const rawDate =
+        typeof req.body?.date === 'string' && /^\d{8}$/.test(req.body.date)
+          ? req.body.date
+          : getTodayCompact();
+      const report = await runLiveProviderDiagnostics(rawDate);
+      res.json(report);
+    } catch {
+      res.status(500).json({ error: 'Unable to run provider diagnostics right now.' });
+    }
   });
   app.use(express.urlencoded({ extended: false, limit: '100kb' }));
   app.use(express.text({ type: 'text/plain', limit: '100kb' }));
@@ -1339,14 +1369,15 @@ async function startServer() {
         `https://site.web.api.espn.com/apis/site/v2/sports/soccer/${encodeURIComponent(leagueTarget)}/scoreboard?dates=${rawDate}&limit=500`,
       ];
 
-      const tsdbPromise =
+      const multiProviderPromise =
         leagueTarget === 'all'
           ? Promise.race([
-              fetchSportsDbDailyMatches(compactToIsoServer(rawDate)),
-              new Promise<[]>((r) => setTimeout(() => r([]), 1600)),
+              fetchMultiProviderExtraMatches(rawDate),
+              new Promise<[]>((r) => setTimeout(() => r([]), 2800)),
             ])
           : Promise.resolve([]);
 
+      const espnStartedAt = Date.now();
       let response: globalThis.Response | null = null;
       for (const u of urls) {
         try {
@@ -1364,18 +1395,19 @@ async function startServer() {
         }
       }
 
-      const tsdbExtras: Record<string, any>[] = await tsdbPromise;
+      const extraSourceMatches: Record<string, any>[] = await multiProviderPromise;
 
       if (!response || !response.ok) {
-        if (tsdbExtras.length > 0) {
-          await enrichMatchesMissingLogos(tsdbExtras, 40, 1200);
+        recordEspnStatus(false, 0, Date.now() - espnStartedAt, response ? `HTTP ${response.status}` : 'Network error');
+        if (extraSourceMatches.length > 0) {
+          await enrichMatchesMissingLogos(extraSourceMatches, 48, 1600);
           res.json({
             date: rawDate,
             league: leagueTarget,
             updatedAt: new Date().toISOString(),
-            total: tsdbExtras.length,
-            liveCount: tsdbExtras.filter((m) => m && m.state === 'in').length,
-            matches: tsdbExtras,
+            total: extraSourceMatches.length,
+            liveCount: extraSourceMatches.filter((m) => m && m.state === 'in').length,
+            matches: extraSourceMatches,
           });
           return;
         }
@@ -1389,6 +1421,7 @@ async function startServer() {
 
       const json = (await response.json()) as { events?: Record<string, any>[]; leagues?: Record<string, any>[] };
       const rawEvents = Array.isArray(json.events) ? json.events : [];
+      recordEspnStatus(true, rawEvents.length, Date.now() - espnStartedAt);
 
       // Update league name cache if single-league response included it
       if (leagueTarget !== 'all' && Array.isArray(json.leagues) && json.leagues[0]?.id) {
@@ -1402,19 +1435,9 @@ async function startServer() {
 
       let matches: Array<Record<string, any>> = rawEvents.map(normalizeEvent).filter((m) => m.id);
 
-      // Merge additional global country matches from TheSportsDB that ESPN did not list
-      if (leagueTarget === 'all' && tsdbExtras.length > 0) {
-        const existingKeys = new Set(
-          matches.map((m) => buildMatchDedupeKey(String(m.home?.name || ''), String(m.away?.name || ''), String(m.date || '')))
-        );
-        for (const extra of tsdbExtras) {
-          if (!extra) continue;
-          const k = buildMatchDedupeKey(extra.home.name, extra.away.name, extra.date);
-          if (!existingKeys.has(k)) {
-            existingKeys.add(k);
-            matches.push(extra);
-          }
-        }
+      // Merge additional worldwide matches from Highlightly, Live Football Data API & TheSportsDB
+      if (leagueTarget === 'all' && extraSourceMatches.length > 0) {
+        matches = deduplicateMatches([matches, extraSourceMatches]);
       }
 
       // Fast non-blocking overdue fixture reconciliation (apply cached patches in 0ms, refresh in background)
@@ -1581,18 +1604,19 @@ async function startServer() {
     try {
       res.setHeader('Cache-Control', 'no-store, no-cache, must-revalidate');
       const eventId = String(req.params.eventId || '');
-      if (/^(tsdb|gsearch)-[a-zA-Z0-9_-]{3,80}$/.test(eventId)) {
+      if (/^(tsdb[-_]|gsearch-|rp_|hl_)[a-zA-Z0-9_-]{1,80}$/.test(eventId)) {
+        const hlCtx: any = eventId.startsWith('hl_') ? await fetchHighlightlyContext(eventId).catch(() => null) : null;
         res.json({
           matchId: eventId,
           leagueName: 'Global Football',
           leagueSlug: 'all',
-          homeFormation: '',
-          awayFormation: '',
+          homeFormation: hlCtx?.lineups?.homeFormation || '',
+          awayFormation: hlCtx?.lineups?.awayFormation || '',
           stats: [],
-          homeLineup: [],
-          awayLineup: [],
+          homeLineup: hlCtx?.lineups?.home || [],
+          awayLineup: hlCtx?.lineups?.away || [],
           incidents: [],
-          h2hNotes: [],
+          h2hNotes: hlCtx?.h2hNotes || [],
           lastFiveGames: [],
         });
         return;
@@ -2963,6 +2987,14 @@ async function startServer() {
       const awayLineup: Array<{ name?: string; position?: string; starter?: boolean }> = Array.isArray(req.body?.awayLineup)
         ? req.body.awayLineup
         : [];
+      const requestedConsensusFt =
+        typeof req.body?.consensusFtScore === 'string' && /^[0-6]\s*-\s*[0-6]$/.test(req.body.consensusFtScore.trim())
+          ? req.body.consensusFtScore.replace(/\s+/g, '')
+          : null;
+      const requestedConsensusHt =
+        typeof req.body?.consensusHtScore === 'string' && /^[0-4]\s*-\s*[0-4]$/.test(req.body.consensusHtScore.trim())
+          ? req.body.consensusHtScore.replace(/\s+/g, '')
+          : null;
 
       const isWomenFixture =
         /\bwomen\b|\bwfc\b|\bfemenino\b|\bféminines\b|\bfrauen\b|\bwsl\b|\bnwsl\b|\b\(w\)\b|\s+w$/i.test(
@@ -3251,14 +3283,50 @@ Keep playerProps between 0 and 6 entries, strictly real CURRENT uninjured player
       let d1W = Math.round((p1D / (p1S || 1)) * 100);
       let a1W = Math.max(4, 100 - h1W - d1W);
 
+      const isNewTeam =
+        /^(hl_|rp_|tsdb[-_]|gsearch-)/.test(eventId) ||
+        (getServerClubTier(homeName) === null && getServerClubTier(awayName) === null);
+
       const bestScore = bestScoreFromLambdas(lh, la, modelMeta.rho, 1.05 + modelMeta.bttsBias, modelMeta.drawBoost, modelMeta.shShare);
-      const finalFt = geminiPredictedFt || bestScore.ft;
-      const finalHt = geminiPredictedHt || bestScore.ht;
+      // Old teams keep classic prediction score; new teams unify with match consensus score
+      const finalFt = isNewTeam
+        ? (requestedConsensusFt || geminiPredictedFt || bestScore.ft)
+        : (geminiPredictedFt || bestScore.ft);
+      const finalHt = isNewTeam
+        ? (requestedConsensusHt || geminiPredictedHt || bestScore.ht)
+        : (geminiPredictedHt || bestScore.ht);
 
       let o05 = pct(pO05); let o15 = pct(pO15); let o25 = pct(pO25); let o35 = pct(pO35); let o45 = pct(pO45);
 
+      // Strict data-honesty audit: track exactly what verified data was used vs missing
+      const hasRecentForm = hStats.games > 0 || aStats.games > 0;
+      const hasStandings = Boolean(summaryJson?.standings?.groups?.length || summaryJson?.header?.competitions?.[0]?.competitors?.some((c: any) => c?.record?.length));
+      const hasH2H = Boolean(summaryJson?.headToHeadGames?.length || summaryJson?.seasonseries?.length);
+      const hasLineups = realHomeLineup.length > 0 || realAwayLineup.length > 0;
+      const hasInjuries = injuryNotes.length > 0;
+      const hasOddsData = Boolean(summaryJson?.pickcenter?.length);
+      const dataUsed: string[] = [];
+      const dataMissing: string[] = [];
+      if (hasRecentForm) dataUsed.push('Recent form & goal rates'); else dataMissing.push('Recent form stats');
+      if (hasStandings) dataUsed.push('Table / team records'); else dataMissing.push('Standings / home-away record');
+      if (hasH2H) dataUsed.push('Head-to-head history'); else dataMissing.push('Head-to-head history');
+      if (hasLineups) dataUsed.push('Confirmed/listed lineups'); else dataMissing.push('Confirmed lineups');
+      if (hasOddsData) dataUsed.push('Market odds'); else dataMissing.push('Live bookmaker odds');
+      if (hasInjuries) dataUsed.push('Injury/squad news'); else dataMissing.push('Verified injury report');
+      if (googleGrounded) dataUsed.push('Live web sources'); else dataMissing.push('Live web grounding');
+      if (isNewTeam && requestedConsensusFt) dataUsed.push('Unified match consensus score');
+
+      const insufficientData = isNewTeam && dataUsed.length < 2 && !poweredByAi && !hasRecentForm && !hasOddsData;
+      const confidenceLevel: 'High' | 'Medium' | 'Low' | 'Unavailable' = insufficientData
+        ? 'Unavailable'
+        : dataUsed.length >= 5
+          ? 'High'
+          : dataUsed.length >= 3
+            ? 'Medium'
+            : 'Low';
+
       // Strict logical reconciliation: all derived markets MUST align with finalFt and finalHt
-      const [ftHNum, ftANum] = finalFt.split('-').map((n) => Number.parseInt(n, 10));
+      const [ftHNum, ftANum] = finalFt.split('-').map((n: string) => Number.parseInt(n, 10));
       if (Number.isFinite(ftHNum) && Number.isFinite(ftANum)) {
         const ftTot = ftHNum + ftANum;
         // 1) BTTS alignment
@@ -3305,7 +3373,7 @@ Keep playerProps between 0 and 6 entries, strictly real CURRENT uninjured player
         }
       }
 
-      const [htHNum, htANum] = finalHt.split('-').map((n) => Number.parseInt(n, 10));
+      const [htHNum, htANum] = finalHt.split('-').map((n: string) => Number.parseInt(n, 10));
       if (Number.isFinite(htHNum) && Number.isFinite(htANum)) {
         if (htHNum > htANum && !(h1W >= d1W && h1W >= a1W)) {
           h1W = Math.max(d1W, a1W) + 6;
@@ -3346,15 +3414,33 @@ Keep playerProps between 0 and 6 entries, strictly real CURRENT uninjured player
       const gkO125 = Math.round((1 - serverPoissonCdf(expectedGoalKicks, 12)) * 100);
       const gkO145 = Math.round((1 - serverPoissonCdf(expectedGoalKicks, 14)) * 100);
 
-      const picks = [
+      const dnbHomePct = Math.round((phW / Math.max(1, phW + paW)) * 100);
+      const dnbAwayPct = Math.max(0, 100 - dnbHomePct);
+      const htDc1X = Math.min(96, h1W + d1W);
+      const htDcX2 = Math.min(96, a1W + d1W);
+      const htDc12 = Math.min(96, h1W + a1W);
+      const bestHtDc = [
+        { side: '1X' as const, label: `${homeName} or Draw (1H)`, p: htDc1X },
+        { side: 'X2' as const, label: `Draw or ${awayName} (1H)`, p: htDcX2 },
+        { side: '12' as const, label: `${homeName} or ${awayName} (1H)`, p: htDc12 },
+      ].sort((a, b) => b.p - a.p)[0];
+      const htWinCode: '1' | 'X' | '2' = h1W >= d1W && h1W >= a1W ? '1' : a1W >= h1W && a1W >= d1W ? '2' : 'X';
+      const ftWinCode: '1' | 'X' | '2' = phW >= pdW && phW >= paW ? '1' : paW >= phW && paW >= pdW ? '2' : 'X';
+      const homeO15 = Math.round((1 - serverPoissonCdf(lh, 1)) * 100);
+      const awayO05 = Math.round((1 - serverPoissonCdf(la, 0)) * 100);
+      const isOddTotal = Number.isFinite(ftHNum) && Number.isFinite(ftANum) ? (ftHNum + ftANum) % 2 === 1 : true;
+      const winToNilHome = Math.round(Math.max(10, Math.min(82, (phW / 100) * Math.exp(-la) * 100)));
+      const winToNilAway = Math.round(Math.max(10, Math.min(82, (paW / 100) * Math.exp(-lh) * 100)));
+
+      const classicPicks = [
         { id: 'ou05', category: 'Goals', market: 'Goals 0.5', pick: o05 >= 50 ? 'Over 0.5 Goals' : 'Under 0.5 Goals', side: o05 >= 50 ? 'OVER' : 'UNDER', probability: o05 >= 50 ? o05 : 100 - o05, confidence: confTag(Math.max(o05, 100 - o05)) },
         { id: 'ou15', category: 'Goals', market: 'Goals 1.5', pick: o15 >= 50 ? 'Over 1.5 Goals' : 'Under 1.5 Goals', side: o15 >= 50 ? 'OVER' : 'UNDER', probability: o15 >= 50 ? o15 : 100 - o15, confidence: confTag(Math.max(o15, 100 - o15)) },
         { id: 'ou25', category: 'Goals', market: 'Goals 2.5', pick: o25 >= 50 ? 'Over 2.5 Goals' : 'Under 2.5 Goals', side: o25 >= 50 ? 'OVER' : 'UNDER', probability: o25 >= 50 ? o25 : 100 - o25, confidence: confTag(Math.max(o25, 100 - o25)) },
         { id: 'ou35', category: 'Goals', market: 'Goals 3.5', pick: o35 >= 50 ? 'Over 3.5 Goals' : 'Under 3.5 Goals', side: o35 >= 50 ? 'OVER' : 'UNDER', probability: o35 >= 50 ? o35 : 100 - o35, confidence: confTag(Math.max(o35, 100 - o35)) },
         { id: 'ou45', category: 'Goals', market: 'Goals 4.5', pick: o45 >= 50 ? 'Over 4.5 Goals' : 'Under 4.5 Goals', side: o45 >= 50 ? 'OVER' : 'UNDER', probability: o45 >= 50 ? o45 : 100 - o45, confidence: confTag(Math.max(o45, 100 - o45)) },
         { id: 'btts', category: 'BTTS', market: 'Both Teams to Score', pick: bttsYes >= 50 ? 'BTTS Yes (GG)' : 'BTTS No (NG)', side: bttsYes >= 50 ? 'YES' : 'NO', probability: Math.max(bttsYes, bttsNo), confidence: confTag(Math.max(bttsYes, bttsNo)) },
-        { id: '1h', category: '1st Half', market: '1st Half Winner', pick: h1W >= d1W && h1W >= a1W ? `${homeName} (1H)` : a1W >= h1W && a1W >= d1W ? `${awayName} (1H)` : '1st Half Draw', side: h1W >= d1W && h1W >= a1W ? '1' : a1W >= h1W && a1W >= d1W ? '2' : 'X', probability: Math.max(h1W, d1W, a1W), confidence: confTag(Math.max(h1W, d1W, a1W)) },
-        { id: 'ft', category: 'Full-Time', market: 'Full-Time Winner', pick: phW >= pdW && phW >= paW ? `${homeName} Win` : paW >= phW && paW >= pdW ? `${awayName} Win` : 'Draw', side: phW >= pdW && phW >= paW ? '1' : paW >= phW && paW >= pdW ? '2' : 'X', probability: Math.max(phW, pdW, paW), confidence: confTag(Math.max(phW, pdW, paW)) },
+        { id: '1h', category: '1st Half', market: '1st Half Winner', pick: htWinCode === '1' ? `${homeName} (1H)` : htWinCode === '2' ? `${awayName} (1H)` : '1st Half Draw', side: htWinCode, probability: Math.max(h1W, d1W, a1W), confidence: confTag(Math.max(h1W, d1W, a1W)) },
+        { id: 'ft', category: 'Full-Time', market: 'Full-Time Winner', pick: ftWinCode === '1' ? `${homeName} Win` : ftWinCode === '2' ? `${awayName} Win` : 'Draw', side: ftWinCode, probability: Math.max(phW, pdW, paW), confidence: confTag(Math.max(phW, pdW, paW)) },
         { id: 'dc1x', category: 'Double Chance', market: 'Home or Draw (1X)', pick: `${homeName} or Draw`, side: '1X', probability: Math.min(96, phW + pdW), confidence: confTag(Math.min(96, phW + pdW)) },
         { id: 'dc12', category: 'Double Chance', market: 'Home or Away (12)', pick: `${homeName} or ${awayName}`, side: '12', probability: Math.min(96, phW + paW), confidence: confTag(Math.min(96, phW + paW)) },
         { id: 'dcx2', category: 'Double Chance', market: 'Away or Draw (X2)', pick: `Draw or ${awayName}`, side: 'X2', probability: Math.min(96, paW + pdW), confidence: confTag(Math.min(96, paW + pdW)) },
@@ -3363,6 +3449,26 @@ Keep playerProps between 0 and 6 entries, strictly real CURRENT uninjured player
         { id: 'gk125', category: 'Goal Kicks', market: 'Goal Kicks 12.5', pick: gkO125 >= 50 ? 'Over 12.5 Goal Kicks' : 'Under 12.5 Goal Kicks', side: gkO125 >= 50 ? 'OVER' : 'UNDER', probability: Math.max(gkO125, 100 - gkO125), confidence: confTag(Math.max(gkO125, 100 - gkO125)) },
         { id: 'gk145', category: 'Goal Kicks', market: 'Goal Kicks 14.5', pick: gkO145 >= 50 ? 'Over 14.5 Goal Kicks' : 'Under 14.5 Goal Kicks', side: gkO145 >= 50 ? 'OVER' : 'UNDER', probability: Math.max(gkO145, 100 - gkO145), confidence: confTag(Math.max(gkO145, 100 - gkO145)) },
       ];
+
+      const picks = !isNewTeam
+        ? classicPicks
+        : insufficientData
+          ? []
+          : [
+              ...classicPicks.slice(0, 7),
+              { id: '1hdc', category: '1st Half', market: '1st Half Double Chance', pick: bestHtDc.label, side: bestHtDc.side, probability: bestHtDc.p, confidence: confTag(bestHtDc.p) },
+              { id: 'htft', category: 'Full-Time', market: 'HT / FT', pick: `${htWinCode}/${ftWinCode}`, side: ftWinCode, probability: Math.max(18, Math.min(72, Math.round((Math.max(h1W, d1W, a1W) * Math.max(phW, pdW, paW)) / 92))), confidence: confTag(Math.max(18, Math.min(72, Math.round((Math.max(h1W, d1W, a1W) * Math.max(phW, pdW, paW)) / 92)))) },
+              classicPicks[7],
+              { id: 'dnb', category: 'Full-Time', market: 'Draw No Bet (DNB)', pick: dnbHomePct >= dnbAwayPct ? `${homeName} (DNB)` : `${awayName} (DNB)`, side: dnbHomePct >= dnbAwayPct ? '1' : '2', probability: Math.max(dnbHomePct, dnbAwayPct), confidence: confTag(Math.max(dnbHomePct, dnbAwayPct)) },
+              classicPicks[8],
+              classicPicks[9],
+              classicPicks[10],
+              { id: 'team_h15', category: 'Goals', market: `${homeName} Total 1.5`, pick: homeO15 >= 50 ? `${homeName} Over 1.5` : `${homeName} Under 1.5`, side: homeO15 >= 50 ? 'OVER' : 'UNDER', probability: Math.max(homeO15, 100 - homeO15), confidence: confTag(Math.max(homeO15, 100 - homeO15)) },
+              { id: 'team_a05', category: 'Goals', market: `${awayName} Total 0.5`, pick: awayO05 >= 50 ? `${awayName} Over 0.5` : `${awayName} Under 0.5`, side: awayO05 >= 50 ? 'OVER' : 'UNDER', probability: Math.max(awayO05, 100 - awayO05), confidence: confTag(Math.max(awayO05, 100 - awayO05)) },
+              { id: 'odd_even', category: 'Goals', market: 'Odd / Even Goals', pick: isOddTotal ? 'Odd Total Goals' : 'Even Total Goals', side: isOddTotal ? 'OVER' : 'UNDER', probability: 51, confidence: 'Value' as const },
+              { id: 'wtn', category: 'Full-Time', market: 'Win to Nil', pick: winToNilHome >= winToNilAway ? `${homeName} Win to Nil` : `${awayName} Win to Nil`, side: winToNilHome >= winToNilAway ? '1' : '2', probability: Math.max(winToNilHome, winToNilAway), confidence: confTag(Math.max(winToNilHome, winToNilAway)) },
+              ...classicPicks.slice(11),
+            ];
 
       // Build ONLY real verified players (from Gemini Google Search OR actual live ESPN match lineup — NEVER fake hardcoded club maps!)
       const allInjuryText = `${combinedHeadlineText} ${injuryNotes.join(' ')}`;
@@ -3392,8 +3498,14 @@ Keep playerProps between 0 and 6 entries, strictly real CURRENT uninjured player
         // Leave empty intentionally rather than inventing players
       }
 
-      if (!summary) {
-        summary = `${modelMeta.name} (${modelMeta.focus}) analysed ${googleGrounded ? 'live Google Search updates & ' : ''}recent form for ${homeName} vs ${awayName} (${leagueName}), projecting FT ${finalFt} (1H ${finalHt}), ${bttsYes}% BTTS, ${expectedCorners} expected corners, and ${expectedGoalKicks} expected goal kicks.${rssScoreHints.length ? ` Web portals also highlight ${rssScoreHints.slice(0, 3).join(', ')}.` : ''}`;
+      // Ensure no pick text ever claims "sure" or "guaranteed"
+      const sanitizeClaim = (txt: string) =>
+        txt.replace(/\b(sure|guaranteed|100%\s*win|banker|lock\s+it\s+in)\b/gi, 'projected');
+
+      if (insufficientData) {
+        summary = `Prediction unavailable for ${homeName} vs ${awayName} because there is not enough verified form, standings, H2H, or lineup data from our sources yet. Check back closer to kickoff once lineups and stats are published.`;
+      } else if (!summary) {
+        summary = `${modelMeta.name} (${modelMeta.focus}) analysed ${dataUsed.join(', ')} for ${homeName} vs ${awayName} (${leagueName}), projecting FT ${finalFt} (1H ${finalHt}), ${bttsYes}% BTTS, ${expectedCorners} expected corners, and ${expectedGoalKicks} expected goal kicks.${rssScoreHints.length ? ` Web portals also mention ${rssScoreHints.slice(0, 3).join(', ')}.` : ''} Football outcomes carry uncertainty and no prediction is risk-free.`;
       }
 
       res.json({
@@ -3404,13 +3516,13 @@ Keep playerProps between 0 and 6 entries, strictly real CURRENT uninjured player
         modelName: modelMeta.name,
         modelStars: modelMeta.stars,
         modelFocus: modelMeta.focus,
-        summary,
-        predictedFullTime: finalFt,
-        predictedFirstHalf: finalHt,
+        summary: sanitizeClaim(summary),
+        predictedFullTime: insufficientData ? '' : finalFt,
+        predictedFirstHalf: insufficientData ? '' : finalHt,
         expectedCorners,
         expectedGoalKicks,
         picks,
-        playerProps,
+        playerProps: insufficientData ? [] : playerProps,
         analyzedAt: new Date().toISOString(),
         poweredByAi,
         googleGrounded,
@@ -3418,6 +3530,11 @@ Keep playerProps between 0 and 6 entries, strictly real CURRENT uninjured player
         webInsights,
         injuryNotes,
         realSquadVerified,
+        dataUsed,
+        dataMissing,
+        confidenceLevel,
+        insufficientData,
+        predictionModel: isNewTeam ? 'v2.5' : 'classic',
       });
     } catch (err) {
       console.error('Full AI analysis error:', err instanceof Error ? err.message : 'unknown');
@@ -4011,7 +4128,17 @@ Use state "in" for live matches, "post" for finished matches, "pre" for upcoming
         }
       }
 
-      const payload = { teams: topTeams };
+      const knownLeagueList = Array.from(ALLOWED_LEAGUES.entries()).map(([slug, meta]) => ({
+        slug,
+        name: meta.name,
+        country: meta.country,
+      }));
+      const [players, leagues] = await Promise.all([
+        searchPlayersAcrossSources(q).catch(() => []),
+        searchLeaguesAcrossSources(q, knownLeagueList).catch(() => []),
+      ]);
+
+      const payload = { teams: topTeams, players, leagues };
       searchCache.set(key, { expiresAt: Date.now() + 300_000, data: payload });
       res.json(payload);
     } catch (err) {

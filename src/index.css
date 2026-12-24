@@ -7,27 +7,35 @@
     --font-sans: 'Plus Jakarta Sans', -apple-system, BlinkMacSystemFont, sans-serif;
     --font-mono: 'JetBrains Mono', ui-monospace, SFMono-Regular, monospace;
 
-    /* Pure Obsidian Black + Tiny Electric Blue Tokens */
-    --cs-bg: #000000;
-    --cs-surface: #0B0E14;
-    --cs-surface-2: #06080C;
-    --cs-border: rgba(92, 124, 250, 0.18);
+    /* CorrectSofa v2.5: Pure Obsidian + Electric Blue + Emerald / Cyan / Amber Accents */
+    --cs-bg: #03050A;
+    --cs-surface: #0B101B;
+    --cs-surface-2: #070B14;
+    --cs-border: rgba(92, 124, 250, 0.22);
     --cs-text: #FFFFFF;
-    --cs-text-muted: #8E94A0;
+    --cs-text-muted: #94A3B8;
     --cs-accent: #5C7CFA;
     --cs-accent-soft: rgba(92, 124, 250, 0.16);
+    --cs-emerald: #10B981;
+    --cs-cyan: #06B6D4;
+    --cs-amber: #F59E0B;
+    --cs-rose: #F43F5E;
     color-scheme: dark;
   }
 
   .dark {
-    --cs-bg: #000000;
-    --cs-surface: #0B0E14;
-    --cs-surface-2: #06080C;
-    --cs-border: rgba(92, 124, 250, 0.18);
+    --cs-bg: #03050A;
+    --cs-surface: #0B101B;
+    --cs-surface-2: #070B14;
+    --cs-border: rgba(92, 124, 250, 0.22);
     --cs-text: #FFFFFF;
-    --cs-text-muted: #8E94A0;
+    --cs-text-muted: #94A3B8;
     --cs-accent: #5C7CFA;
     --cs-accent-soft: rgba(92, 124, 250, 0.16);
+    --cs-emerald: #10B981;
+    --cs-cyan: #06B6D4;
+    --cs-amber: #F59E0B;
+    --cs-rose: #F43F5E;
     color-scheme: dark;
   }
 

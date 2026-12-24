@@ -1,15 +1,17 @@
 import {
   ConsensusPrediction,
+  LeagueSearchResult,
   MatchItem,
   MatchState,
   MatchSummary,
+  PlayerSearchResult,
   ScoreTallyItem,
   StandingRow,
   TeamSearchResult,
   TeamSchedulePayload,
   WebsiteVote,
 } from '../types';
-import { computeMatchPrediction } from './predictions';
+import { computeMatchPrediction, isNewTeamMatch } from './predictions';
 import { safeFetchJson, simpleCorsJsonGet } from './localAuth';
 import { getCachedClientLogo, resolveClientTeamLogo } from './logoResolver';
 
@@ -755,24 +757,34 @@ function bestLocalWebScore(
   la: number,
   bttsBoost: number,
   drawBoost: number,
-  shShare: number
+  shShare: number,
+  useNewModel = false
 ): { ft: string; ht: string; sh: string; winner: '1' | 'X' | '2'; btts: 'GG' | 'NG' } {
   const rho = -0.11;
   const edge = lh - la;
+  const maxG = useNewModel ? 6 : 5;
   const candidates: Array<{ h: number; a: number; score: number }> = [];
-  for (let h = 0; h <= 5; h++) {
-    for (let a = 0; a <= 5; a++) {
+  for (let h = 0; h <= maxG; h++) {
+    for (let a = 0; a <= maxG; a++) {
       let tau = 1;
       if (h === 0 && a === 0) tau = 1 - lh * la * rho;
       else if (h === 0 && a === 1) tau = 1 + lh * rho;
       else if (h === 1 && a === 0) tau = 1 + la * rho;
       else if (h === 1 && a === 1) tau = 1 - rho;
       let p = localPoisson(lh, h) * localPoisson(la, a) * Math.max(0.15, tau);
-      if (lh + la >= 2.3 && h === 0 && a === 0) p *= 0.55;
-      if (lh >= 0.85 && la >= 0.68 && h >= 1 && a >= 1) p *= bttsBoost;
-      if (h === a) p *= drawBoost;
-      if (edge >= 0.4 && h <= a) p *= 0.52;
-      if (edge <= -0.4 && a <= h) p *= 0.52;
+      if (useNewModel) {
+        if (lh + la >= 2.2 && h === 0 && a === 0) p *= 0.92;
+        if (lh >= 0.85 && la >= 0.68 && h >= 1 && a >= 1) p *= Math.min(1.06, Math.max(0.95, 1 + (bttsBoost - 1.2) * 0.4));
+        if (h === a) p *= drawBoost;
+        if (edge >= 0.55 && h <= a) p *= 0.72;
+        if (edge <= -0.55 && a <= h) p *= 0.72;
+      } else {
+        if (lh + la >= 2.3 && h === 0 && a === 0) p *= 0.55;
+        if (lh >= 0.85 && la >= 0.68 && h >= 1 && a >= 1) p *= bttsBoost;
+        if (h === a) p *= drawBoost;
+        if (edge >= 0.4 && h <= a) p *= 0.52;
+        if (edge <= -0.4 && a <= h) p *= 0.52;
+      }
       candidates.push({ h, a, score: p });
     }
   }
@@ -793,13 +805,14 @@ function bestLocalWebScore(
 
 function buildLocal36WebConsensus(match: MatchItem): ConsensusPrediction {
   const pred = computeMatchPrediction(match);
+  const useNewModel = isNewTeamMatch(match);
   const isFinished = match.state === 'post';
   const finalScore = isFinished ? `${match.home.score}-${match.away.score}` : null;
 
   const votes: WebsiteVote[] = CLIENT_CONSENSUS_WEBS.map((w) => {
     const lh = Math.max(0.22, Math.min(4.2, pred.expectedHome * w.hMult));
     const la = Math.max(0.18, Math.min(3.8, pred.expectedAway * w.aMult));
-    const pick = bestLocalWebScore(lh, la, w.bttsBoost, w.drawBoost, w.shShare);
+    const pick = bestLocalWebScore(lh, la, w.bttsBoost, w.drawBoost, w.shShare, useNewModel);
     const isWon = isFinished && finalScore ? pick.ft === finalScore : null;
 
     return {
@@ -1010,6 +1023,25 @@ export async function fetchLeagueMatchesWithFallback(
   } catch {
     return { matches: [], error: `Unable to reach ${name} schedule.` };
   }
+}
+
+export async function fetchRichSearchWithFallback(
+  q: string
+): Promise<{ teams: TeamSearchResult[]; players: PlayerSearchResult[]; leagues: LeagueSearchResult[] }> {
+  const serverRes = await safeFetchJson<{
+    teams?: TeamSearchResult[];
+    players?: PlayerSearchResult[];
+    leagues?: LeagueSearchResult[];
+  }>(`/api/search?q=${encodeURIComponent(q)}`, undefined, 6500);
+  if (serverRes.isJson && serverRes.ok && serverRes.data) {
+    return {
+      teams: Array.isArray(serverRes.data.teams) ? serverRes.data.teams : [],
+      players: Array.isArray(serverRes.data.players) ? serverRes.data.players : [],
+      leagues: Array.isArray(serverRes.data.leagues) ? serverRes.data.leagues : [],
+    };
+  }
+  const teams = await fetchSearchWithFallback(q);
+  return { teams, players: [], leagues: [] };
 }
 
 export async function fetchSearchWithFallback(q: string): Promise<TeamSearchResult[]> {
