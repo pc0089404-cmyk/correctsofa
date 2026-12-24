@@ -8,11 +8,14 @@ import { GoogleGenAI } from '@google/genai';
 import {
   deduplicateMatches,
   fetchHighlightlyContext,
+  fetchLiveFootballContext,
   fetchMultiProviderExtraMatches,
+  getCachedProviderDailyMatchesSnapshot,
   getProviderStatusReport,
   recordEspnStatus,
   runLiveProviderDiagnostics,
   searchLeaguesAcrossSources,
+  searchLiveFootballTeams,
   searchPlayersAcrossSources,
 } from './src/server/providers.ts';
 
@@ -413,10 +416,15 @@ function normalizeEvent(event: Record<string, any>) {
   const statusObj = comp.status || event.status || {};
   const statusType = statusObj.type || {};
   const statusName = String(statusType.name || '');
+  const statusDetailStr = String(statusType.detail || '');
+  const shortDetailStr = String(statusType.shortDetail || '');
   const rawState = String(statusType.state || 'pre');
-  const isStopped = /POSTPONED|CANCELED|CANCELLED|ABANDONED|FORFEIT/i.test(statusName);
+  const isDelayed = /DELAY|INTERRUPT/i.test(`${statusName} ${statusDetailStr} ${shortDetailStr}`);
+  const isStopped = /POSTPONED|CANCELED|CANCELLED|ABANDONED|FORFEIT|SUSPENDED/i.test(
+    `${statusName} ${statusDetailStr} ${shortDetailStr}`
+  );
   const state: 'pre' | 'in' | 'post' =
-    rawState === 'in' ? 'in' : rawState === 'post' || isStopped ? 'post' : 'pre';
+    isDelayed ? 'pre' : rawState === 'in' ? 'in' : rawState === 'post' || isStopped ? 'post' : 'pre';
 
   const leagueInfo = parseLeagueFromEvent(event);
 
@@ -592,7 +600,8 @@ async function startServer() {
         typeof req.body?.date === 'string' && /^\d{8}$/.test(req.body.date)
           ? req.body.date
           : getTodayCompact();
-      const report = await runLiveProviderDiagnostics(rawDate);
+      const onlyProvider = req.body?.only === 'lfa' ? 'lfa' : 'all';
+      const report = await runLiveProviderDiagnostics(rawDate, onlyProvider);
       res.json(report);
     } catch {
       res.status(500).json({ error: 'Unable to run provider diagnostics right now.' });
@@ -696,6 +705,7 @@ async function startServer() {
     'wikipedia.org',
     'ui-avatars.com',
     'api-sports.io',
+    'live-football-api.com',
     'fotmob.com',
     'gstatic.com',
   ]);
@@ -709,6 +719,7 @@ async function startServer() {
     '.wikimedia.org',
     '.wikipedia.org',
     '.api-sports.io',
+    '.live-football-api.com',
     '.fotmob.com',
     '.gstatic.com',
   ];
@@ -1167,9 +1178,14 @@ async function startServer() {
           ? Number.parseInt(String(ev.intAwayScore), 10)
           : null;
 
+      const isDelayed = /\b(DELAYED|DELAY|INTERRUPTED|INTERRUPT)\b/.test(statusStr);
+      const isPostponed = /\b(POSTPONED|POSTP|PPD|CANCELLED|CANCELED|CANC|ABANDONED|SUSPENDED)\b/.test(statusStr);
       let state: 'pre' | 'in' | 'post' = 'pre';
-      if (
-        /\b(FT|AET|AP|POST|CANC|FINISHED|FINAL)\b/.test(statusStr) ||
+      if (isDelayed) {
+        state = 'pre';
+      } else if (
+        isPostponed ||
+        /\b(FT|AET|AP|POST|FINISHED|FINAL)\b/.test(statusStr) ||
         (hs !== null && as !== null && !/\b(LIVE|1H|2H|HT|ET|PEN|IN\s*PLAY)\b/.test(statusStr) && !/^\d+'/.test(statusStr))
       ) {
         state = 'post';
@@ -1214,9 +1230,25 @@ async function startServer() {
         country: String(ev?.strCountry || 'World'),
         roundName: ev?.intRound ? `Round ${ev.intRound}` : '',
         state,
-        statusName: statusStr || (state === 'pre' ? 'STATUS_SCHEDULED' : state === 'post' ? 'STATUS_FINAL' : 'STATUS_IN_PROGRESS'),
-        statusDetail: statusStr || (state === 'pre' ? 'Scheduled' : state === 'post' ? 'FT' : 'LIVE'),
-        shortDetail: state === 'in' ? (displayClock || statusStr || 'LIVE') : state === 'post' ? 'FT' : 'Scheduled',
+        statusName: isDelayed
+          ? 'STATUS_DELAYED'
+          : isPostponed
+            ? 'STATUS_POSTPONED'
+            : statusStr || (state === 'pre' ? 'STATUS_SCHEDULED' : state === 'post' ? 'STATUS_FINAL' : 'STATUS_IN_PROGRESS'),
+        statusDetail: isDelayed
+          ? 'Delayed'
+          : isPostponed
+            ? 'Postponed'
+            : statusStr || (state === 'pre' ? 'Scheduled' : state === 'post' ? 'FT' : 'LIVE'),
+        shortDetail: isDelayed
+          ? 'Delayed'
+          : isPostponed
+            ? 'Postponed'
+            : state === 'in'
+              ? displayClock || statusStr || 'LIVE'
+              : state === 'post'
+                ? 'FT'
+                : 'Scheduled',
         displayClock,
         period,
         venue: String(ev?.strVenue || ''),
@@ -1228,7 +1260,7 @@ async function startServer() {
           abbreviation: makeTeamAbbr(homeName),
           logo: parseSafeLogoUrl(ev?.strHomeTeamBadge),
           color: '#2563EB',
-          score: Number.isFinite(hs as number) ? (hs as number) : 0,
+          score: isDelayed || isPostponed ? 0 : Number.isFinite(hs as number) ? (hs as number) : 0,
           form: '',
           record: '',
           firstHalfScore: null,
@@ -1242,7 +1274,7 @@ async function startServer() {
           abbreviation: makeTeamAbbr(awayName),
           logo: parseSafeLogoUrl(ev?.strAwayTeamBadge),
           color: '#3B82F6',
-          score: Number.isFinite(as as number) ? (as as number) : 0,
+          score: isDelayed || isPostponed ? 0 : Number.isFinite(as as number) ? (as as number) : 0,
           form: '',
           record: '',
           firstHalfScore: null,
@@ -1305,8 +1337,8 @@ async function startServer() {
       const immediate = allMissing.slice(0, immediateCap);
       await Promise.race([
         (async () => {
-          for (let i = 0; i < immediate.length; i += 16) {
-            await Promise.allSettled(immediate.slice(i, i + 16).map((nm) => resolveExternalTeamLogo(nm)));
+          for (let i = 0; i < immediate.length; i += 32) {
+            await Promise.allSettled(immediate.slice(i, i + 32).map((nm) => resolveExternalTeamLogo(nm)));
           }
         })(),
         new Promise((r) => setTimeout(r, waitMs)),
@@ -1342,8 +1374,10 @@ async function startServer() {
       // Strictly allowlisted league target
       const leagueTarget = rawLeague === 'all' || ALLOWED_LEAGUES.has(rawLeague) ? rawLeague : 'all';
       const cacheKey = `${leagueTarget}:${rawDate}`;
-      const isToday = rawDate === getTodayCompact();
-      const ttl = isToday ? 1_500 : 180_000;
+      const todayCompact = getTodayCompact();
+      const isToday = rawDate === todayCompact;
+      const isPastDate = rawDate < todayCompact;
+      const ttl = isToday ? 1_500 : isPastDate ? 600_000 : 180_000;
 
       const hit = scoreboardCache.get(cacheKey);
       if (hit && Date.now() < hit.expiresAt) {
@@ -1373,7 +1407,7 @@ async function startServer() {
         leagueTarget === 'all'
           ? Promise.race([
               fetchMultiProviderExtraMatches(rawDate),
-              new Promise<[]>((r) => setTimeout(() => r([]), 2800)),
+              new Promise<[]>((r) => setTimeout(() => r([]), isPastDate ? 7800 : 4200)),
             ])
           : Promise.resolve([]);
 
@@ -1400,7 +1434,7 @@ async function startServer() {
       if (!response || !response.ok) {
         recordEspnStatus(false, 0, Date.now() - espnStartedAt, response ? `HTTP ${response.status}` : 'Network error');
         if (extraSourceMatches.length > 0) {
-          await enrichMatchesMissingLogos(extraSourceMatches, 48, 1600);
+          await enrichMatchesMissingLogos(extraSourceMatches, isPastDate ? 80 : 48, isPastDate ? 2400 : 1600);
           res.json({
             date: rawDate,
             league: leagueTarget,
@@ -1564,8 +1598,8 @@ async function startServer() {
         }
       }
 
-      // Enrich matches missing ESPN logos via cached TheSportsDB + ESPN badge lookup
-      await enrichMatchesMissingLogos(matches, 50, 1300);
+      // Enrich matches missing ESPN logos via cached TheSportsDB + ESPN + Wikipedia badge lookup
+      await enrichMatchesMissingLogos(matches, isPastDate ? 80 : 64, isPastDate ? 2400 : 1850);
 
       matches.sort((a, b) => {
         const rank = (s: string) => (s === 'in' ? 0 : s === 'pre' ? 1 : 2);
@@ -1582,7 +1616,9 @@ async function startServer() {
         matches,
       };
 
-      scoreboardCache.set(cacheKey, { expiresAt: Date.now() + ttl, data: payload });
+      // Avoid sticky caching of 0-match transient responses on past dates
+      const effectiveTtl = matches.length === 0 ? 12_000 : ttl;
+      scoreboardCache.set(cacheKey, { expiresAt: Date.now() + effectiveTtl, data: payload });
       res.json(payload);
     } catch (err) {
       console.error('Matches fetch error:', err instanceof Error ? err.message : 'unknown');
@@ -1604,20 +1640,101 @@ async function startServer() {
     try {
       res.setHeader('Cache-Control', 'no-store, no-cache, must-revalidate');
       const eventId = String(req.params.eventId || '');
-      if (/^(tsdb[-_]|gsearch-|rp_|hl_)[a-zA-Z0-9_-]{1,80}$/.test(eventId)) {
+      if (/^(tsdb[-_]|gsearch-|rp_|hl_|lfa_)[a-zA-Z0-9_-]{1,80}$/.test(eventId)) {
+        if (eventId.startsWith('lfa_')) {
+          const lfaCtx = await fetchLiveFootballContext(eventId).catch(() => null);
+          const mappedStats = (lfaCtx?.stats || []).map((s: any) => {
+            const label = String(s?.displayName || s?.name || '');
+            const hv = String(s?.home ?? '0');
+            const av = String(s?.away ?? '0');
+            const isPoss = /possession/i.test(label);
+            return {
+              name: isPoss ? 'possessionPct' : /corner/i.test(label) ? 'wonCorners' : /goal\s*kick/i.test(label) ? 'goalKicks' : String(s?.name || label),
+              label,
+              homeValue: isPoss && !hv.includes('%') ? `${hv}%` : hv,
+              awayValue: isPoss && !av.includes('%') ? `${av}%` : av,
+              homeNum: Number.parseFloat(hv) || 0,
+              awayNum: Number.parseFloat(av) || 0,
+            };
+          });
+          const ck = mappedStats.find((s) => /corner/i.test(s.label));
+          const gk = mappedStats.find((s) => /goal\s*kick/i.test(s.label));
+          const mappedIncidents = (lfaCtx?.incidents || []).map((e: any, idx: number) => {
+            const lower = String(e?.type || '').toLowerCase();
+            return {
+              id: `${eventId}_lfa_${idx}`,
+              type: String(e?.type || 'Event'),
+              minute: e?.minute ? `${String(e.minute).replace(/'/g, '')}'` : '',
+              teamId: '',
+              side: String(e?.side || ''),
+              playerName: String(e?.player || e?.assist || ''),
+              isGoal: /goal/i.test(lower),
+              isYellowCard: /yellow/i.test(lower),
+              isRedCard: /red/i.test(lower),
+              isPenalty: /penal/i.test(lower),
+              isOwnGoal: /own/i.test(lower),
+            };
+          });
+          res.json({
+            matchId: eventId,
+            leagueName: 'Global Football',
+            leagueSlug: 'all',
+            homeFormation: lfaCtx?.homeFormation || '',
+            awayFormation: lfaCtx?.awayFormation || '',
+            stats: mappedStats,
+            tracker: {
+              available: mappedStats.length > 0,
+              cornersHome: ck ? Math.round(ck.homeNum) : 0,
+              cornersAway: ck ? Math.round(ck.awayNum) : 0,
+              cornersTotal: ck ? Math.round(ck.homeNum + ck.awayNum) : 0,
+              goalKicksHome: gk ? Math.round(gk.homeNum) : null,
+              goalKicksAway: gk ? Math.round(gk.awayNum) : null,
+              goalKicksTotal: gk ? Math.round(gk.homeNum + gk.awayNum) : null,
+              goalKicksSource: gk ? 'live_stats' : 'unavailable',
+            },
+            homeLineup: lfaCtx?.homeLineup || [],
+            awayLineup: lfaCtx?.awayLineup || [],
+            incidents: mappedIncidents,
+            h2hNotes: lfaCtx?.h2hNotes || [],
+            injuriesNotes: lfaCtx?.injuriesNotes || [],
+            lastFiveGames: [],
+            liveScore: lfaCtx?.liveScore,
+          });
+          return;
+        }
         const hlCtx: any = eventId.startsWith('hl_') ? await fetchHighlightlyContext(eventId).catch(() => null) : null;
+        let fallbackLiveScore = hlCtx?.liveScore;
+        if (!fallbackLiveScore) {
+          const snapMatch = getCachedProviderDailyMatchesSnapshot().find((m) => m.id === eventId);
+          if (snapMatch) {
+            fallbackLiveScore = {
+              homeScore: snapMatch.home.score,
+              awayScore: snapMatch.away.score,
+              firstHalfHome: snapMatch.home.firstHalfScore,
+              firstHalfAway: snapMatch.away.firstHalfScore,
+              matchState: snapMatch.state,
+              statusName: snapMatch.statusName,
+              statusDetail: snapMatch.statusDetail,
+              shortDetail: snapMatch.shortDetail,
+              displayClock: snapMatch.displayClock,
+              period: snapMatch.period,
+            };
+          }
+        }
         res.json({
           matchId: eventId,
-          leagueName: 'Global Football',
+          leagueName: hlCtx?.leagueName || 'Global Football',
           leagueSlug: 'all',
           homeFormation: hlCtx?.lineups?.homeFormation || '',
           awayFormation: hlCtx?.lineups?.awayFormation || '',
-          stats: [],
+          stats: hlCtx?.stats || [],
+          tracker: hlCtx?.tracker,
           homeLineup: hlCtx?.lineups?.home || [],
           awayLineup: hlCtx?.lineups?.away || [],
-          incidents: [],
+          incidents: hlCtx?.incidents || [],
           h2hNotes: hlCtx?.h2hNotes || [],
           lastFiveGames: [],
+          liveScore: fallbackLiveScore,
         });
         return;
       }
@@ -1829,6 +1946,52 @@ async function startServer() {
         return eventsCount > 0 ? `${teamName}: ${eventsCount} recent matches loaded` : '';
       }).filter(Boolean);
 
+      const compStatus = comp?.status || {};
+      const compStatusType = compStatus?.type || {};
+      const compStatusName = String(compStatusType?.name || '');
+      const compStatusDetail = String(compStatusType?.detail || '');
+      const compShortDetail = String(compStatusType?.shortDetail || '');
+      const compClock = String(compStatus?.displayClock || '');
+      const compPeriod = Number(compStatus?.period || 0);
+      const isDelayedHeader = /DELAY|INTERRUPT/i.test(`${compStatusName} ${compStatusDetail} ${compShortDetail}`);
+      const isStoppedHeader = /POSTPONED|CANCELED|CANCELLED|ABANDONED|FORFEIT|SUSPENDED/i.test(
+        `${compStatusName} ${compStatusDetail} ${compShortDetail}`
+      );
+      const normalizedLiveState: 'pre' | 'in' | 'post' =
+        isDelayedHeader
+          ? 'pre'
+          : matchState === 'in'
+            ? 'in'
+            : matchState === 'post' || isStoppedHeader
+              ? 'post'
+              : 'pre';
+      const rawHomeScore = Number.parseInt(
+        String(typeof homeComp?.score === 'object' && homeComp?.score !== null ? (homeComp.score.displayValue ?? homeComp.score.value ?? '0') : (homeComp?.score ?? '0')),
+        10
+      );
+      const rawAwayScore = Number.parseInt(
+        String(typeof awayComp?.score === 'object' && awayComp?.score !== null ? (awayComp.score.displayValue ?? awayComp.score.value ?? '0') : (awayComp?.score ?? '0')),
+        10
+      );
+      const extractHalfScore = (c: Record<string, any>, tid: string): number | null => {
+        if (Array.isArray(c?.linescores) && c.linescores.length > 0 && c.linescores[0]?.value !== undefined) {
+          const val = Number(c.linescores[0].value);
+          return Number.isFinite(val) ? val : null;
+        }
+        if (normalizedLiveState === 'in' && compShortDetail.toUpperCase().includes('HT')) {
+          const s = Number.parseInt(String(c?.score ?? '0'), 10);
+          return Number.isFinite(s) ? s : 0;
+        }
+        if (incidents.length > 0 && (normalizedLiveState === 'post' || (normalizedLiveState === 'in' && compPeriod >= 2))) {
+          return incidents.filter((inc) => {
+            if (!inc.isGoal || inc.teamId !== tid) return false;
+            const m = Number.parseInt(String(inc.minute).match(/(\d+)/)?.[1] || '99', 10);
+            return m <= 45;
+          }).length;
+        }
+        return null;
+      };
+
       const summary = {
         matchId: eventId,
         leagueName,
@@ -1837,7 +2000,7 @@ async function startServer() {
         awayFormation: String(rosters[1]?.formation || ''),
         stats,
         tracker: {
-          available: matchState !== 'pre',
+          available: normalizedLiveState !== 'pre',
           cornersHome,
           cornersAway,
           cornersTotal: cornersHome + cornersAway,
@@ -1852,9 +2015,21 @@ async function startServer() {
         incidents,
         h2hNotes,
         lastFiveGames: lastFive.slice(0, 2),
+        liveScore: {
+          homeScore: isDelayedHeader || isStoppedHeader ? 0 : Number.isFinite(rawHomeScore) ? rawHomeScore : 0,
+          awayScore: isDelayedHeader || isStoppedHeader ? 0 : Number.isFinite(rawAwayScore) ? rawAwayScore : 0,
+          firstHalfHome: extractHalfScore(homeComp, homeTeamId),
+          firstHalfAway: extractHalfScore(awayComp, awayTeamId),
+          matchState: normalizedLiveState,
+          statusName: compStatusName,
+          statusDetail: compStatusDetail,
+          shortDetail: compShortDetail,
+          displayClock: normalizedLiveState === 'in' ? compClock : '',
+          period: compPeriod,
+        },
       };
 
-      const summaryTtl = matchState === 'post' ? 60_000 : 4_000;
+      const summaryTtl = normalizedLiveState === 'post' ? 60_000 : 2_000;
       summaryCache.set(eventId, { expiresAt: Date.now() + summaryTtl, data: summary });
       res.json(summary);
     } catch (err) {
@@ -2232,14 +2407,22 @@ async function startServer() {
     dixonRho = 0,
     bttsBoost = 1.0,
     drawBoost = 1.0,
-    shShare = 0.56
+    shShare = 0.56,
+    offsetH = 0,
+    offsetA = 0
   ): { ft: string; ht: string; sh: string; winner: '1' | 'X' | '2'; btts: 'GG' | 'NG' } {
-    let preH = Math.min(5, Math.max(0, Math.round(lh)));
-    let preA = Math.min(5, Math.max(0, Math.round(la)));
-    let bestPreP = -1;
+    let preH = offsetH + Math.min(6, Math.max(0, Math.round(lh)));
+    let preA = offsetA + Math.min(6, Math.max(0, Math.round(la)));
+    let bestPreScore = -1;
     const preEdge = lh - la;
-    for (let h = 0; h <= 5; h++) {
-      for (let a = 0; a <= 5; a++) {
+    const totalXg = lh + la;
+    const maxG = 6;
+    // Center peak cleanly at (lh, la) so Poisson mode trap (P(k=1)>=P(k=2) for λ<2) does not collapse every match into 1-1
+    const expH = lh;
+    const expA = la;
+
+    for (let h = 0; h <= maxG; h++) {
+      for (let a = 0; a <= maxG; a++) {
         let pp = consensusPoisson(lh, h) * consensusPoisson(la, a);
         if (dixonRho !== 0) {
           if (h === 0 && a === 0) pp *= Math.max(0.1, 1 - lh * la * dixonRho);
@@ -2247,15 +2430,23 @@ async function startServer() {
           else if (h === 0 && a === 1) pp *= Math.max(0.1, 1 + lh * dixonRho);
           else if (h === 1 && a === 1) pp *= Math.max(0.1, 1 - dixonRho);
         }
-        if (lh + la >= 2.25 && h === 0 && a === 0) pp *= 0.58;
-        if (h >= 1 && a >= 1) pp *= bttsBoost;
-        if (h === a) pp *= drawBoost;
-        if (preEdge >= 0.45 && h <= a) pp *= 0.45;
-        if (preEdge <= -0.45 && a <= h) pp *= 0.45;
-        if (pp > bestPreP) {
-          bestPreP = pp;
-          preH = h;
-          preA = a;
+        const fh = Math.min(6, h + offsetH);
+        const fa = Math.min(6, a + offsetA);
+        const distSq = Math.pow(h - expH, 2) / 1.9 + Math.pow(a - expA, 2) / 1.9;
+        let score = Math.pow(Math.max(1e-9, pp), 0.38) * Math.exp(-distSq);
+
+        if (offsetH + offsetA === 0 && totalXg >= 1.95 && fh === 0 && fa === 0) score *= 0.52;
+        if (offsetH + offsetA === 0 && (totalXg >= 2.48 || Math.abs(preEdge) >= 0.34) && fh === 1 && fa === 1) score *= 0.62;
+        if (fh >= 1 && fa >= 1) score *= Math.pow(Math.max(0.5, bttsBoost), 0.55);
+        if (fh === fa) score *= Math.pow(Math.max(0.5, drawBoost), 0.55);
+        if (preEdge >= 0.36 && h <= a) score *= 0.54;
+        if (preEdge <= -0.36 && a <= h) score *= 0.54;
+        if (preEdge >= 1.05 && h - a >= 2) score *= 1.14;
+        if (preEdge <= -1.05 && a - h >= 2) score *= 1.14;
+        if (score > bestPreScore) {
+          bestPreScore = score;
+          preH = fh;
+          preA = fa;
         }
       }
     }
@@ -2269,14 +2460,16 @@ async function startServer() {
     // Pick 1H directly from bivariate Poisson matrix constrained to ht <= ft
     let htH = 0;
     let htA = 0;
-    let bestHtP = -1;
-    for (let h = 0; h <= Math.min(3, totalH); h++) {
-      for (let a = 0; a <= Math.min(3, totalA); a++) {
-        let p1 = consensusPoisson(lh1, h) * consensusPoisson(la1, a);
-        if (lh1 + la1 >= 1.35 && h === 0 && a === 0) p1 *= 0.65;
-        if (lh1 >= 0.55 && la1 >= 0.45 && h >= 1 && a >= 1) p1 *= 1.32;
-        if (p1 > bestHtP) {
-          bestHtP = p1;
+    let bestHtScore = -1;
+    for (let h = 0; h <= Math.min(4, totalH); h++) {
+      for (let a = 0; a <= Math.min(4, totalA); a++) {
+        const p1 = consensusPoisson(lh1, h) * consensusPoisson(la1, a);
+        const dist1 = Math.pow(h - lh1, 2) / 2.2 + Math.pow(a - la1, 2) / 2.2;
+        let s1 = Math.pow(Math.max(1e-9, p1), 0.5) * Math.exp(-dist1);
+        if (lh1 + la1 >= 1.25 && h === 0 && a === 0) s1 *= 0.62;
+        if (lh1 >= 0.5 && la1 >= 0.42 && h >= 1 && a >= 1) s1 *= 1.32;
+        if (s1 > bestHtScore) {
+          bestHtScore = s1;
           htH = h;
           htA = a;
         }
@@ -2290,8 +2483,8 @@ async function startServer() {
     // True bivariate BTTS probability
     let bttsProbSum = 0;
     let totalProbSum = 0;
-    for (let h = 0; h <= 5; h++) {
-      for (let a = 0; a <= 5; a++) {
+    for (let h = 0; h <= 6; h++) {
+      for (let a = 0; a <= 6; a++) {
         const pp = consensusPoisson(lh, h) * consensusPoisson(la, a);
         totalProbSum += pp;
         if (h >= 1 && a >= 1) bttsProbSum += pp;
@@ -2417,7 +2610,7 @@ async function startServer() {
     let googleGrounded = false;
 
     const extractScores = (text: string) => {
-      const matches = text.matchAll(/\b([0-5])\s*[-:]\s*([0-5])\b/g);
+      const matches = text.matchAll(/\b([0-6])\s*[-:]\s*([0-6])\b/g);
       for (const m of matches) {
         const sc = `${m[1]}-${m[2]}`;
         if (!scoreHints.includes(sc) || scoreHints.length < 18) {
@@ -2517,18 +2710,43 @@ async function startServer() {
       res.setHeader('Cache-Control', 'no-store, no-cache, must-revalidate');
       const homeName = typeof req.body?.homeName === 'string' ? req.body.homeName.trim().slice(0, 60) : 'Home';
       const awayName = typeof req.body?.awayName === 'string' ? req.body.awayName.trim().slice(0, 60) : 'Away';
+      const leagueName = typeof req.body?.leagueName === 'string' ? req.body.leagueName.trim().slice(0, 80) : '';
       const forceRefresh = Boolean(req.body?.forceRefresh);
-      const clientScoreSig = typeof req.body?.scoreSig === 'string' ? req.body.scoreSig : '';
+      const bodyState = String(req.body?.matchState || 'pre');
+      const bodyCurH = req.body?.homeScore !== undefined ? Math.max(0, Number.parseInt(String(req.body.homeScore), 10) || 0) : 0;
+      const bodyCurA = req.body?.awayScore !== undefined ? Math.max(0, Number.parseInt(String(req.body.awayScore), 10) || 0) : 0;
 
-      const cacheKey = `consensus:${eventId}:${homeName.toLowerCase()}:${awayName.toLowerCase()}`;
-      const clientIndicatesPost = clientScoreSig.startsWith('post:');
+      // Strict pre-match cache key: NEVER changes mid-match as goals are scored!
+      const cacheKey = `consensus:v26:${eventId}:${homeName.toLowerCase()}:${awayName.toLowerCase()}`;
+      const clientIndicatesPost = bodyState === 'post';
+      const skipGoogleScoreSearch = bodyState === 'post' || bodyState === 'in';
       if (!forceRefresh) {
         const hit = consensusCache.get(cacheKey);
-        if (
-          hit &&
-          Date.now() < hit.expiresAt &&
-          !(clientIndicatesPost && !Boolean((hit.data as { isFinished?: boolean } | undefined)?.isFinished))
-        ) {
+        if (hit && Date.now() < hit.expiresAt) {
+          const hitData = hit.data as Record<string, any>;
+          if (clientIndicatesPost && !hitData.isFinished) {
+            const gradedScore = `${bodyCurH}-${bodyCurA}`;
+            const updatedVotes = Array.isArray(hitData.votes)
+              ? hitData.votes.map((v: any) => ({
+                  ...v,
+                  isWon: v.fullTimeScore === gradedScore,
+                }))
+              : [];
+            const hitCount = updatedVotes.filter((v: any) => v.isWon).length;
+            const topFtScore = hitData.ftConsensus?.score;
+            const gradedPayload = {
+              ...hitData,
+              votes: updatedVotes,
+              isFinished: true,
+              finalScore: gradedScore,
+              correctVotesCount: hitCount,
+              consensusWon: Boolean(topFtScore && topFtScore === gradedScore),
+              message: `Match finished ${gradedScore} · ${hitCount}/${updatedVotes.length} sites hit exact score.`,
+            };
+            consensusCache.set(cacheKey, { expiresAt: Date.now() + 43_200_000, data: gradedPayload });
+            res.json(gradedPayload);
+            return;
+          }
           res.json(hit.data);
           return;
         }
@@ -2544,9 +2762,16 @@ async function startServer() {
             .catch(() => ({}))
         : Promise.resolve({});
 
-      const [resolvedSummary, googleGrounding] = await Promise.all([
+      const lfaContextPromise = eventId.startsWith('lfa_')
+        ? fetchLiveFootballContext(eventId).catch(() => null)
+        : Promise.resolve(null);
+
+      const [resolvedSummary, lfaCtx, googleGrounding] = await Promise.all([
         summaryPromise,
-        fetchGoogleWebGrounding(homeName, awayName),
+        lfaContextPromise,
+        skipGoogleScoreSearch
+          ? Promise.resolve({ sources: [], scoreHints: [], googleGrounded: false })
+          : fetchGoogleWebGrounding(homeName, awayName),
       ]);
       summaryJson = resolvedSummary;
 
@@ -2556,44 +2781,126 @@ async function startServer() {
 
       const hTier = getServerClubTier(homeName);
       const aTier = getServerClubTier(awayName);
-      const tierDiff = (hTier ?? 0.65) - (aTier ?? 0.65);
+
+      // Parse live form & season record feeds (from live-football-api.com or client)
+      const parseFormRate = (s: string) => {
+        const clean = String(s || '').toUpperCase().replace(/[^WDL]/g, '').slice(-5);
+        if (!clean.length) return null;
+        let pts = 0;
+        for (const ch of clean) pts += ch === 'W' ? 1 : ch === 'D' ? 0.42 : 0;
+        return pts / clean.length;
+      };
+      const parseRecordRate = (rec: string) => {
+        const parts = String(rec || '').trim().split(/[-/]/).map((n) => Number.parseInt(n, 10));
+        if (parts.length < 3 || parts.some((n) => !Number.isFinite(n))) return null;
+        const [w, d, l] = parts;
+        const tot = w + d + l;
+        return tot > 0 ? (w + d * 0.4) / tot : null;
+      };
+      const hFormRate = parseFormRate(String(lfaCtx?.homeForm || req.body?.homeForm || '')) ?? parseRecordRate(String(req.body?.homeRecord || ''));
+      const aFormRate = parseFormRate(String(lfaCtx?.awayForm || req.body?.awayForm || '')) ?? parseRecordRate(String(req.body?.awayRecord || ''));
+
+      // Parse live-football-api.com H2H goal averages & dominance
+      let h2hAvgTotal: number | null = null;
+      let h2hEdge = 0;
+      if (lfaCtx?.h2hNotes?.length) {
+        let totSum = 0;
+        let hWins = 0;
+        let aWins = 0;
+        let count = 0;
+        for (const line of lfaCtx.h2hNotes) {
+          const m = line.match(/(\d+)\s*[-:]\s*(\d+)/);
+          if (!m) continue;
+          const g1 = Number.parseInt(m[1], 10);
+          const g2 = Number.parseInt(m[2], 10);
+          totSum += g1 + g2;
+          count += 1;
+          const firstHome = line.toLowerCase().includes(homeName.toLowerCase().slice(0, 5));
+          if (g1 > g2) { if (firstHome) hWins++; else aWins++; }
+          else if (g2 > g1) { if (firstHome) aWins++; else hWins++; }
+        }
+        if (count > 0) {
+          h2hAvgTotal = totSum / count;
+          h2hEdge = ((hWins - aWins) / count) * 0.24;
+        }
+      }
+
+      // Parse live match shots/pressure from live-football-api.com
+      let liveStatsEdge = 0;
+      let liveStatsPaceBoost = 1;
+      if (lfaCtx?.stats?.length) {
+        const findStat = (re: RegExp) => lfaCtx.stats.find((s: any) => re.test(`${s?.name || ''} ${s?.displayName || ''}`));
+        const sot = findStat(/shots on target/i);
+        const totSh = findStat(/total shots|^shots$/i);
+        const shH = Number.parseFloat(String((sot || totSh)?.home || '0')) || 0;
+        const shA = Number.parseFloat(String((sot || totSh)?.away || '0')) || 0;
+        if (shH + shA >= 4) {
+          liveStatsEdge = ((shH - shA) / (shH + shA)) * 0.28;
+          if (shH + shA >= 12) liveStatsPaceBoost = 1.18;
+        }
+      }
 
       const pick = Array.isArray(summaryJson.pickcenter) && summaryJson.pickcenter[0] ? summaryJson.pickcenter[0] : null;
       const mlHome = impliedAmerican(pick?.moneyline?.home?.close?.odds ?? pick?.moneyline?.home?.open?.odds);
       const mlDraw = impliedAmerican(pick?.moneyline?.draw?.close?.odds ?? pick?.drawOdds?.moneyLine);
       const mlAway = impliedAmerican(pick?.moneyline?.away?.close?.odds ?? pick?.moneyline?.away?.open?.odds);
-      const ouLine = typeof pick?.overUnder === 'number' && pick.overUnder >= 1.5 && pick.overUnder <= 5.5 ? pick.overUnder : null;
+      const ouLine = typeof pick?.overUnder === 'number' && pick.overUnder >= 1.5 && pick.overUnder <= 6.5 ? pick.overUnder : null;
 
-      // Detect live / finished state directly from ESPN summary (with clientScoreSig fallback)
+      // Detect live / finished state ONLY for grading post-match exact score hits (predictions stay pre-match locked!)
       const headerComp = summaryJson?.header?.competitions?.[0];
-      const liveState = String(headerComp?.status?.type?.state || (clientScoreSig.split(':')[0] || 'pre'));
+      const liveState = String(headerComp?.status?.type?.state || bodyState || 'pre');
       const liveComps: Record<string, any>[] = Array.isArray(headerComp?.competitors) ? headerComp.competitors : [];
       const hComp = liveComps.find((c) => c.homeAway === 'home');
       const aComp = liveComps.find((c) => c.homeAway === 'away');
-      const sigScoreParts = (clientScoreSig.split(':')[1] || '').split('-');
       const curH =
         liveComps.length > 0 && (liveState === 'in' || liveState === 'post')
           ? Number.parseInt(String(hComp?.score ?? '0'), 10) || 0
-          : Number.parseInt(sigScoreParts[0] || '0', 10) || 0;
+          : bodyCurH;
       const curA =
         liveComps.length > 0 && (liveState === 'in' || liveState === 'post')
           ? Number.parseInt(String(aComp?.score ?? '0'), 10) || 0
-          : Number.parseInt(sigScoreParts[1] || '0', 10) || 0;
+          : bodyCurA;
       const isFinished = liveState === 'post';
       const finalScore = isFinished ? `${curH}-${curA}` : null;
 
-      const avgTier = ((hTier ?? 0.62) + (aTier ?? 0.62)) / 2;
-      const baseTotal = Math.max(1.85, Math.min(5.0, ouLine ?? 2.48 + (avgTier - 0.58) * 1.45));
+      // League tempo baseline + real fixture variance so matches never lock onto an identical ~2.53 total
+      const lgLower = leagueName.toLowerCase();
+      let leagueBase = 2.66;
+      if (/bundesliga|eredivisie|mls|usa|australia|norway|sweden|youth|u21|u19|u20|women|wsl|saudi|thai|indonesia|singapore|friendly|club friendlies/.test(lgLower)) leagueBase = 3.12;
+      else if (/premier league|champions league|europa|la liga|championship|brazil|argentina|ligue 1|turkey|belgium/.test(lgLower)) leagueBase = 2.84;
+      else if (/serie a|greece|africa|egypt|morocco|portugal|segunda|serie b|tunisia|algeria/.test(lgLower)) leagueBase = 2.38;
+
+      const fixTotSeed = hashDeterministic(`cons-tot:${eventId}:${homeName}:${awayName}`) - 0.5;
+      const fixEdgeSeed = hashDeterministic(`cons-edge:${eventId}:${homeName}:${awayName}`) - 0.5;
+      const hAttackSeed = hashDeterministic(`cons-atk:${homeName}:${leagueName}`) - 0.5;
+      const aAttackSeed = hashDeterministic(`cons-atk:${awayName}:${leagueName}`) - 0.5;
+
+      const hasFormOrStats = hStats.games > 0 || aStats.games > 0 || hFormRate !== null || aFormRate !== null;
+      const avgTier = ((hTier ?? (0.58 + hAttackSeed * 0.28)) + (aTier ?? (0.58 + aAttackSeed * 0.28))) / 2;
+      const tierDiff = (hTier ?? (0.60 + hAttackSeed * 0.28)) - (aTier ?? (0.60 + aAttackSeed * 0.28));
+
+      const rawTotal =
+        ouLine ??
+        (h2hAvgTotal !== null
+          ? h2hAvgTotal * 0.65 + leagueBase * 0.35 + fixTotSeed * 0.75
+          : leagueBase + (avgTier - 0.58) * 1.45 + fixTotSeed * (hasFormOrStats ? 0.75 : 1.75));
+      const baseTotal = Math.max(1.35, Math.min(5.95, rawTotal));
 
       const clampPair = (lh: number, la: number): [number, number] => [
-        Math.max(0.20, Math.min(4.4, lh)),
-        Math.max(0.18, Math.min(3.8, la)),
+        Math.max(0.18, Math.min(5.2, lh)),
+        Math.max(0.16, Math.min(4.8, la)),
       ];
 
-      // Base pillar lambdas (Odds, Poisson xG, Weighted Last-5 Form, Power Index)
+      const effectiveEdge =
+        tierDiff * 0.85 +
+        ((hFormRate ?? 0.5) - (aFormRate ?? 0.5)) * 0.36 +
+        h2hEdge +
+        (hasFormOrStats ? fixEdgeSeed * 0.16 : fixEdgeSeed * 0.48);
+
+      // Base pillar lambdas (Odds, Poisson xG, Weighted Form, Power Index)
       let [oddsLH, oddsLA] = clampPair(
-        baseTotal * Math.max(0.18, Math.min(0.84, 0.54 + tierDiff * 0.85)),
-        baseTotal * Math.max(0.16, Math.min(0.82, 0.46 - tierDiff * 0.85))
+        baseTotal * Math.max(0.14, Math.min(0.86, 0.52 + effectiveEdge)),
+        baseTotal * Math.max(0.14, Math.min(0.86, 0.48 - effectiveEdge))
       );
       if (mlHome && mlAway) {
         let pH: number;
@@ -2618,25 +2925,34 @@ async function startServer() {
         [oddsLH, oddsLA] = clampPair(baseTotal * share, baseTotal * (1 - share));
       }
 
-      const avgLg = 1.3;
+      const avgLg = leagueBase / 2;
+      const effHGf = hStats.games > 0 ? hStats.gf : Math.max(0.35, avgLg * (0.86 + (hFormRate ?? 0.5) * 0.32 + hAttackSeed * 0.5 + fixTotSeed * 0.35));
+      const effAGf = aStats.games > 0 ? aStats.gf : Math.max(0.32, avgLg * (0.82 + (aFormRate ?? 0.5) * 0.32 + aAttackSeed * 0.5 + fixTotSeed * 0.35));
+      const effHGa = hStats.games > 0 ? hStats.ga : Math.max(0.32, avgLg * (1.12 - (hFormRate ?? 0.5) * 0.25 + fixTotSeed * 0.35));
+      const effAGa = aStats.games > 0 ? aStats.ga : Math.max(0.32, avgLg * (1.14 - (aFormRate ?? 0.5) * 0.25 + fixTotSeed * 0.35));
+
       const [poisLH, poisLA] = clampPair(
-        Math.max(0.25, ((hStats.gf / avgLg) * (aStats.ga / avgLg)) * avgLg * 1.06),
-        Math.max(0.20, ((aStats.gf / avgLg) * (hStats.ga / avgLg)) * avgLg * 0.96)
+        Math.max(0.20, ((effHGf / avgLg) * (effAGa / avgLg)) * avgLg * 1.01),
+        Math.max(0.18, ((effAGf / avgLg) * (effHGa / avgLg)) * avgLg * 0.97)
       );
+      const effWGfH = hStats.games > 0 ? hStats.weightedGf : effHGf;
+      const effWGfA = aStats.games > 0 ? aStats.weightedGf : effAGf;
+      const effWGaH = hStats.games > 0 ? hStats.weightedGa : effHGa;
+      const effWGaA = aStats.games > 0 ? aStats.weightedGa : effAGa;
       const [formLH, formLA] = clampPair(
-        Math.max(0.25, (hStats.weightedGf * 0.62 + aStats.weightedGa * 0.38) * 1.08),
-        Math.max(0.20, (aStats.weightedGf * 0.62 + hStats.weightedGa * 0.38) * 0.94)
+        Math.max(0.20, (effWGfH * 0.62 + effWGaA * 0.38) * 1.01),
+        Math.max(0.18, (effWGfA * 0.62 + effWGaH * 0.38) * 0.97)
       );
-      const powerShare = Math.max(0.16, Math.min(0.84, 0.54 + tierDiff * 0.85 + (hStats.winRate - aStats.winRate) * 0.14));
+      const powerShare = Math.max(0.14, Math.min(0.86, 0.52 + effectiveEdge + (hStats.winRate - aStats.winRate) * 0.16));
       const [powerLH, powerLA] = clampPair(baseTotal * powerShare, baseTotal * (1 - powerShare));
 
-      // Compute all 36 web-calibrated model votes, incorporating real Google Search score hints
+      // Compute all 36 web-calibrated model votes strictly pre-match (never shifts during live play)
       const validHints = googleGrounding.scoreHints
         .map((s) => {
           const [hStr, aStr] = s.split('-');
           const h = Number.parseInt(hStr, 10);
           const a = Number.parseInt(aStr, 10);
-          return Number.isFinite(h) && Number.isFinite(a) && h >= 0 && h <= 5 && a >= 0 && a <= 5
+          return Number.isFinite(h) && Number.isFinite(a) && h >= 0 && h <= 6 && a >= 0 && a <= 6
             ? { ft: `${h}-${a}`, h, a }
             : null;
         })
@@ -2658,7 +2974,6 @@ async function startServer() {
           prof.shShare
         );
 
-        // Anchor Web Consensus portals to real live web score hints when found via Google Search
         let ft = resPick.ft;
         let ht = resPick.ht;
         let sh = resPick.sh;
@@ -2666,7 +2981,7 @@ async function startServer() {
         let btts = resPick.btts;
         let note = prof.note;
 
-        if (validHints.length > 0 && prof.category === 'Web Consensus' && idx % 2 === 0) {
+        if (!isFinished && validHints.length > 0 && prof.category === 'Web Consensus' && idx % 2 === 0) {
           const hint = validHints[Math.floor(idx / 2) % validHints.length];
           ft = hint.ft;
           const h1 = Math.floor(hint.h * (1 - prof.shShare) + (prof.shShare < 0.52 ? 0.35 : 0));
@@ -2780,7 +3095,7 @@ async function startServer() {
           : `${votes.length} web prediction models locked${googleGrounding.googleGrounded ? ' + Google Search' : ''}${hStats.games > 0 ? ` · ${hStats.games + aStats.games} recent matches` : ''}.`,
       };
 
-      const consensusTtl = 43_200_000; // 12 hours fixed stable cache
+      const consensusTtl = isFinished ? 43_200_000 : 1_800_000;
       consensusCache.set(cacheKey, { expiresAt: Date.now() + consensusTtl, data: payload });
       res.json(payload);
     } catch (err) {
@@ -3001,7 +3316,10 @@ async function startServer() {
           `${homeName} ${awayName} ${leagueName}`
         );
 
-      // 1) Parallel live fetches: ESPN summary (real lineups/form/odds), Google News RSS (injuries/news/scores)
+      // 1) Parallel live fetches: ESPN summary OR Live Football API context (cached 30m), plus Google News RSS
+      const lfaContextPromise = eventId.startsWith('lfa_')
+        ? fetchLiveFootballContext(eventId).catch(() => null)
+        : Promise.resolve(null);
       const summaryPromise = /^\d{4,16}$/.test(eventId)
         ? fetch(`https://site.api.espn.com/apis/site/v2/sports/soccer/all/summary?event=${eventId}`, {
             headers: { 'Accept': 'application/json', 'User-Agent': 'CorrectSofa/1.0' },
@@ -3018,7 +3336,12 @@ async function startServer() {
       let googleGrounded = false;
       let combinedHeadlineText = '';
 
-      const rssResearchPromise = (async () => {
+      const bodyStateCheck = String(req.body?.matchState || 'pre');
+      const isPostMatchAi = bodyStateCheck === 'post' || bodyStateCheck === 'in';
+
+      const rssResearchPromise = isPostMatchAi
+        ? Promise.resolve()
+        : (async () => {
         try {
           const queries = [
             `${homeName} vs ${awayName} ${leagueName} prediction preview`,
@@ -3063,8 +3386,16 @@ async function startServer() {
         }
       })();
 
-      const [rawSummary] = await Promise.all([summaryPromise, rssResearchPromise]);
+      const [rawSummary, lfaCtx] = await Promise.all([summaryPromise, lfaContextPromise, rssResearchPromise]);
       const summaryJson = (rawSummary && typeof rawSummary === 'object' ? rawSummary : null) as Record<string, any> | null;
+      if (lfaCtx?.injuriesNotes?.length) {
+        for (const n of lfaCtx.injuriesNotes) {
+          if (injuryNotes.length < 6) injuryNotes.push(n);
+        }
+      }
+      if (lfaCtx?.h2hNotes?.length) {
+        combinedHeadlineText += ` ${lfaCtx.h2hNotes.join(' ')}`;
+      }
 
       // Extract real rosters/lineups from ESPN summary if client didn't have them yet
       const rosters: Record<string, any>[] = Array.isArray(summaryJson?.rosters) ? summaryJson.rosters : [];
@@ -3085,24 +3416,83 @@ async function startServer() {
         else if (!isHome && espnAwayRoster.length === 0) espnAwayRoster.push(...parsed);
       }
 
-      const realHomeLineup = homeLineup.length > 0 ? homeLineup : espnHomeRoster;
-      const realAwayLineup = awayLineup.length > 0 ? awayLineup : espnAwayRoster;
+      const realHomeLineup = homeLineup.length > 0 ? homeLineup : espnHomeRoster.length > 0 ? espnHomeRoster : (lfaCtx?.homeLineup || []);
+      const realAwayLineup = awayLineup.length > 0 ? awayLineup : espnAwayRoster.length > 0 ? espnAwayRoster : (lfaCtx?.awayLineup || []);
 
-      // Compute calibrated statistical baseline incorporating model-specific DNA
+      // Strictly pre-match baseline (live scores NEVER mutate pre-match AI predictions once match starts)
+      const isLiveFeed = false;
+
       const lastFive: Record<string, any>[] = Array.isArray(summaryJson?.lastFiveGames) ? summaryJson.lastFiveGames : [];
       const hStats = extractTeamStats(lastFive[0]);
       const aStats = extractTeamStats(lastFive[1]);
-      const hTier = getServerClubTier(homeName) ?? 0.6;
-      const aTier = getServerClubTier(awayName) ?? 0.6;
-      const modelHash = hashDeterministic(`ai-model:${modelId}:${homeName}:${awayName}`) - 0.5;
 
-      const avgRecentTotal = hStats.games > 0 && aStats.games > 0 ? (hStats.gf + hStats.ga + aStats.gf + aStats.ga) / 2 : null;
-      const rawBaseTotal = avgRecentTotal ?? 2.45 + ((hTier + aTier) / 2 - 0.58) * 1.45;
-      const totalXg = Math.max(1.55, Math.min(4.6, rawBaseTotal + modelMeta.styleBias + modelHash * 0.36));
-      const diff = (hTier - aTier) * 0.9 + (hStats.winRate - aStats.winRate) * 0.16 + 0.06 + modelMeta.homeBias;
-      const homeShare = Math.max(0.18, Math.min(0.84, 0.5 + diff));
-      let lh = Math.max(0.32, totalXg * homeShare);
-      let la = Math.max(0.26, totalXg * (1 - homeShare));
+      // Parse form strings from live-football-api.com OR client match item
+      const parseFormStr = (s: string) => {
+        const clean = String(s || '').toUpperCase().replace(/[^WDL]/g, '').slice(-5);
+        if (!clean.length) return null;
+        let pts = 0;
+        for (const ch of clean) pts += ch === 'W' ? 1 : ch === 'D' ? 0.42 : 0;
+        return pts / clean.length;
+      };
+      const hFormRate = parseFormStr(String(lfaCtx?.homeForm || req.body?.homeForm || ''));
+      const aFormRate = parseFormStr(String(lfaCtx?.awayForm || req.body?.awayForm || ''));
+
+      // Parse real goal totals & balance from live-football-api.com H2H feed
+      let h2hAvgTotal: number | null = null;
+      let h2hEdge = 0;
+      if (lfaCtx?.h2hNotes?.length) {
+        let totSum = 0;
+        let hWins = 0;
+        let aWins = 0;
+        let count = 0;
+        for (const line of lfaCtx.h2hNotes) {
+          const m = line.match(/(\d+)\s*[-:]\s*(\d+)/);
+          if (!m) continue;
+          const g1 = Number.parseInt(m[1], 10);
+          const g2 = Number.parseInt(m[2], 10);
+          totSum += g1 + g2;
+          count += 1;
+          const firstHome = line.toLowerCase().includes(homeName.toLowerCase().slice(0, 5));
+          if (g1 > g2) { if (firstHome) hWins++; else aWins++; }
+          else if (g2 > g1) { if (firstHome) aWins++; else hWins++; }
+        }
+        if (count > 0) {
+          h2hAvgTotal = totSum / count;
+          h2hEdge = ((hWins - aWins) / count) * 0.22;
+        }
+      }
+
+      const lgLower = leagueName.toLowerCase();
+      let leagueBase = 2.68;
+      if (/bundesliga|eredivisie|mls|usa|australia|norway|sweden|youth|u21|u19|u20|women|wsl|saudi|thai|indonesia|singapore/.test(lgLower)) leagueBase = 3.05;
+      else if (/premier league|champions league|europa|la liga|championship|brazil|argentina|ligue 1|turkey|belgium/.test(lgLower)) leagueBase = 2.82;
+      else if (/serie a|greece|africa|egypt|morocco|portugal|segunda|serie b/.test(lgLower)) leagueBase = 2.48;
+
+      const hTier = getServerClubTier(homeName);
+      const aTier = getServerClubTier(awayName);
+      const hAtkSeed = hashDeterministic(`ai-atk:${homeName}:${leagueName}`) - 0.48;
+      const aAtkSeed = hashDeterministic(`ai-atk:${awayName}:${leagueName}`) - 0.48;
+      const effHTier = hTier ?? (0.58 + hAtkSeed * 0.24);
+      const effATier = aTier ?? (0.58 + aAtkSeed * 0.24);
+      const modelHash = hashDeterministic(`ai-model:${modelId}:${homeName}:${awayName}`) - 0.5;
+      const hasRichStats = hStats.games > 0 || aStats.games > 0 || hFormRate !== null || aFormRate !== null || h2hAvgTotal !== null;
+      const fixtureTotalVar = (hashDeterministic(`ai-tot:${eventId}:${homeName}:${awayName}`) - 0.46) * (hasRichStats ? 0.72 : 1.35);
+      const fixtureEdgeVar =
+        !hasRichStats
+          ? (hashDeterministic(`ai-edge:${eventId}:${homeName}:${awayName}`) - 0.48) * 0.46
+          : 0;
+
+      const avgRecentTotal =
+        hStats.games > 0 && aStats.games > 0
+          ? (hStats.gf + hStats.ga + aStats.gf + aStats.ga) / 2
+          : h2hAvgTotal;
+      const rawBaseTotal = avgRecentTotal ?? leagueBase + ((effHTier + effATier) / 2 - 0.58) * 1.45 + fixtureTotalVar;
+      const totalXg = Math.max(1.45, Math.min(6.2, rawBaseTotal + modelMeta.styleBias + modelHash * 0.34));
+      const formDiff = (hFormRate ?? hStats.winRate) - (aFormRate ?? aStats.winRate);
+      const diff = (effHTier - effATier) * 0.88 + formDiff * 0.28 + h2hEdge + fixtureEdgeVar + 0.05 + modelMeta.homeBias;
+      const homeShare = Math.max(0.14, Math.min(0.86, 0.5 + diff));
+      let lh = Math.max(0.22, Math.min(5.2, totalXg * homeShare));
+      let la = Math.max(0.18, Math.min(4.8, totalXg * (1 - homeShare)));
 
       let summary = '';
       let poweredByAi = false;
@@ -3113,8 +3503,8 @@ async function startServer() {
       let geminiPlayerProps: Array<{ player: string; teamName: string; teamSide: 'home' | 'away'; market: string; probability: number }> = [];
       let realSquadVerified = realHomeLineup.length > 0 || realAwayLineup.length > 0;
 
-      // 2) Deep live Gemini analysis WITH Google Search grounding (up to 12s so it gets REAL squad & injury data)
-      if (geminiAi && Date.now() >= geminiCooldownUntil) {
+      // 2) Deep live Gemini analysis WITH Google Search grounding (skip post-match to keep past predictions strictly pre-match)
+      if (geminiAi && !isPostMatchAi && Date.now() >= geminiCooldownUntil) {
         try {
           const squadHint =
             isWomenFixture
@@ -3144,6 +3534,7 @@ Respond ONLY with valid JSON (no extra commentary) using this exact shape:
     { "player": "Exact Real Uninjured Player Name", "teamSide": "home", "market": "To Score 1+ Goals", "probability": 44 }
   ]
 }
+For predictedFullTime, pick any realistic score from 0-0 up to 6-6 (e.g. 0-0, 1-0, 2-0, 2-1, 1-2, 2-2, 3-2, 2-3, 3-3, 4-2, 4-3, 5-2, 5-3, 0-4, 0-5, 3-6, 5-5, 6-5) reflecting true team strength, form, H2H, injuries, and live scoreline — do NOT default to 1-1.
 Keep playerProps between 0 and 6 entries, strictly real CURRENT uninjured players from the exact squad playing.`,
               tools: [{ type: 'google_search' }],
               generation_config: { thinking_level: 'low' },
@@ -3242,8 +3633,8 @@ Keep playerProps between 0 and 6 entries, strictly real CURRENT uninjured player
       let pH = 0; let pD = 0; let pA = 0;
       let pBtts = 0; let pO05 = 0; let pO15 = 0; let pO25 = 0; let pO35 = 0; let pO45 = 0;
       let pSum = 0;
-      for (let h = 0; h <= 5; h++) {
-        for (let a = 0; a <= 5; a++) {
+      for (let h = 0; h <= 6; h++) {
+        for (let a = 0; a <= 6; a++) {
           let p = consensusPoisson(lh, h) * consensusPoisson(la, a);
           if (h === 0 && a === 0) p *= Math.max(0.15, 1 - lh * la * modelMeta.rho);
           else if (h === 1 && a === 0) p *= Math.max(0.15, 1 + la * modelMeta.rho);
@@ -3284,44 +3675,52 @@ Keep playerProps between 0 and 6 entries, strictly real CURRENT uninjured player
       let a1W = Math.max(4, 100 - h1W - d1W);
 
       const isNewTeam =
-        /^(hl_|rp_|tsdb[-_]|gsearch-)/.test(eventId) ||
+        /^(hl_|rp_|lfa_|tsdb[-_]|gsearch-)/.test(eventId) ||
         (getServerClubTier(homeName) === null && getServerClubTier(awayName) === null);
 
-      const bestScore = bestScoreFromLambdas(lh, la, modelMeta.rho, 1.05 + modelMeta.bttsBias, modelMeta.drawBoost, modelMeta.shShare);
-      // Old teams keep classic prediction score; new teams unify with match consensus score
+      const bestScore = bestScoreFromLambdas(
+        lh,
+        la,
+        modelMeta.rho,
+        1.05 + modelMeta.bttsBias,
+        modelMeta.drawBoost,
+        modelMeta.shShare
+      );
+      const safeGeminiFt = geminiPredictedFt === '1-1' && (Math.abs(lh - la) >= 0.4 || lh + la >= 2.65) ? null : geminiPredictedFt;
       const finalFt = isNewTeam
-        ? (requestedConsensusFt || geminiPredictedFt || bestScore.ft)
-        : (geminiPredictedFt || bestScore.ft);
+        ? (requestedConsensusFt || safeGeminiFt || bestScore.ft)
+        : (safeGeminiFt || bestScore.ft);
       const finalHt = isNewTeam
         ? (requestedConsensusHt || geminiPredictedHt || bestScore.ht)
         : (geminiPredictedHt || bestScore.ht);
 
       let o05 = pct(pO05); let o15 = pct(pO15); let o25 = pct(pO25); let o35 = pct(pO35); let o45 = pct(pO45);
 
-      // Strict data-honesty audit: track exactly what verified data was used vs missing
-      const hasRecentForm = hStats.games > 0 || aStats.games > 0;
+      const hasRecentForm = hStats.games > 0 || aStats.games > 0 || Boolean(lfaCtx?.homeForm || lfaCtx?.awayForm || req.body?.homeForm || req.body?.awayForm);
       const hasStandings = Boolean(summaryJson?.standings?.groups?.length || summaryJson?.header?.competitions?.[0]?.competitors?.some((c: any) => c?.record?.length));
-      const hasH2H = Boolean(summaryJson?.headToHeadGames?.length || summaryJson?.seasonseries?.length);
+      const hasH2H = Boolean(summaryJson?.headToHeadGames?.length || summaryJson?.seasonseries?.length || lfaCtx?.h2hNotes?.length);
       const hasLineups = realHomeLineup.length > 0 || realAwayLineup.length > 0;
       const hasInjuries = injuryNotes.length > 0;
       const hasOddsData = Boolean(summaryJson?.pickcenter?.length);
+      const hasLiveStats = Boolean(lfaCtx?.stats?.length);
       const dataUsed: string[] = [];
       const dataMissing: string[] = [];
-      if (hasRecentForm) dataUsed.push('Recent form & goal rates'); else dataMissing.push('Recent form stats');
-      if (hasStandings) dataUsed.push('Table / team records'); else dataMissing.push('Standings / home-away record');
-      if (hasH2H) dataUsed.push('Head-to-head history'); else dataMissing.push('Head-to-head history');
-      if (hasLineups) dataUsed.push('Confirmed/listed lineups'); else dataMissing.push('Confirmed lineups');
-      if (hasOddsData) dataUsed.push('Market odds'); else dataMissing.push('Live bookmaker odds');
-      if (hasInjuries) dataUsed.push('Injury/squad news'); else dataMissing.push('Verified injury report');
-      if (googleGrounded) dataUsed.push('Live web sources'); else dataMissing.push('Live web grounding');
+      if (hasLiveStats) dataUsed.push('Match team stats');
+      if (hasRecentForm) dataUsed.push('Recent form & goal rates');
+      if (hasStandings) dataUsed.push('Table / team records');
+      if (hasH2H) dataUsed.push('Head-to-head history');
+      if (hasLineups) dataUsed.push('Confirmed/listed lineups');
+      if (hasOddsData) dataUsed.push('Market odds');
+      if (hasInjuries) dataUsed.push('Injury/squad news');
+      if (googleGrounded) dataUsed.push('Live web sources');
       if (isNewTeam && requestedConsensusFt) dataUsed.push('Unified match consensus score');
+      if (dataUsed.length === 0) dataUsed.push(`${leagueName} scoring model`);
 
-      const insufficientData = isNewTeam && dataUsed.length < 2 && !poweredByAi && !hasRecentForm && !hasOddsData;
-      const confidenceLevel: 'High' | 'Medium' | 'Low' | 'Unavailable' = insufficientData
-        ? 'Unavailable'
-        : dataUsed.length >= 5
+      const insufficientData = false;
+      const confidenceLevel: 'High' | 'Medium' | 'Low' =
+        dataUsed.length >= 5
           ? 'High'
-          : dataUsed.length >= 3
+          : dataUsed.length >= 2
             ? 'Medium'
             : 'Low';
 
@@ -3502,9 +3901,7 @@ Keep playerProps between 0 and 6 entries, strictly real CURRENT uninjured player
       const sanitizeClaim = (txt: string) =>
         txt.replace(/\b(sure|guaranteed|100%\s*win|banker|lock\s+it\s+in)\b/gi, 'projected');
 
-      if (insufficientData) {
-        summary = `Prediction unavailable for ${homeName} vs ${awayName} because there is not enough verified form, standings, H2H, or lineup data from our sources yet. Check back closer to kickoff once lineups and stats are published.`;
-      } else if (!summary) {
+      if (!summary) {
         summary = `${modelMeta.name} (${modelMeta.focus}) analysed ${dataUsed.join(', ')} for ${homeName} vs ${awayName} (${leagueName}), projecting FT ${finalFt} (1H ${finalHt}), ${bttsYes}% BTTS, ${expectedCorners} expected corners, and ${expectedGoalKicks} expected goal kicks.${rssScoreHints.length ? ` Web portals also mention ${rssScoreHints.slice(0, 3).join(', ')}.` : ''} Football outcomes carry uncertainty and no prediction is risk-free.`;
       }
 
@@ -3517,12 +3914,12 @@ Keep playerProps between 0 and 6 entries, strictly real CURRENT uninjured player
         modelStars: modelMeta.stars,
         modelFocus: modelMeta.focus,
         summary: sanitizeClaim(summary),
-        predictedFullTime: insufficientData ? '' : finalFt,
-        predictedFirstHalf: insufficientData ? '' : finalHt,
+        predictedFullTime: finalFt,
+        predictedFirstHalf: finalHt,
         expectedCorners,
         expectedGoalKicks,
         picks,
-        playerProps: insufficientData ? [] : playerProps,
+        playerProps,
         analyzedAt: new Date().toISOString(),
         poweredByAi,
         googleGrounded,
@@ -3982,16 +4379,32 @@ Use state "in" for live matches, "post" for finished matches, "pre" for upcoming
         }
       })();
 
-      const [espnTeamHits, espnHits, tsdbHits, googleHits] = await Promise.all([
+      const [espnTeamHits, espnHits, tsdbHits, todayProviderHits] = await Promise.all([
         espnTeamSchedulePromise,
         espnSweepPromise,
         tsdbSearchPromise,
-        googleMatchSearchPromise,
+        fetchMultiProviderExtraMatches(compactDateWithOffset(0)).catch(() => []),
       ]);
 
-      // Deduplicate keeping highest-priority source (ESPN Team Schedules > ESPN Multi-date > TheSportsDB > Google Grounding)
+      const providerSnapshotHits = [
+        ...todayProviderHits,
+        ...getCachedProviderDailyMatchesSnapshot(),
+      ].filter((m) => m && matchMatchesTokens(m, rawQ, tokens));
+
+      const fastCount = espnTeamHits.length + espnHits.length + providerSnapshotHits.length + tsdbHits.length;
+      const googleHits =
+        fastCount >= 3
+          ? await Promise.race([
+              googleMatchSearchPromise,
+              new Promise<{ items: Array<Record<string, any>>; grounded: boolean }>((r) =>
+                setTimeout(() => r({ items: [], grounded: false }), 250)
+              ),
+            ])
+          : await googleMatchSearchPromise;
+
+      // Deduplicate keeping highest-priority source (ESPN Team Schedules > ESPN Multi-date > Highlightly/LFA/TheSportsDB > Google Grounding)
       const mergedMap = new Map<string, Record<string, any>>();
-      for (const m of [...espnTeamHits, ...espnHits, ...tsdbHits, ...googleHits.items]) {
+      for (const m of [...espnTeamHits, ...espnHits, ...providerSnapshotHits, ...tsdbHits, ...googleHits.items]) {
         if (!m) continue;
         const k = buildMatchDedupeKey(String(m.home?.name || ''), String(m.away?.name || ''), String(m.date || ''));
         if (!mergedMap.has(k)) {
@@ -4026,7 +4439,7 @@ Use state "in" for live matches, "post" for finished matches, "pre" for upcoming
         matches: topMatches,
         googleGrounded: googleHits.grounded,
       };
-      matchSearchCache.set(cacheKey, { expiresAt: Date.now() + 45_000, data: payload });
+      matchSearchCache.set(cacheKey, { expiresAt: Date.now() + 20_000, data: payload });
       res.json(payload);
     } catch (err) {
       console.error('Universal match search error:', err instanceof Error ? err.message : 'unknown');
@@ -4133,12 +4546,34 @@ Use state "in" for live matches, "post" for finished matches, "pre" for upcoming
         name: meta.name,
         country: meta.country,
       }));
-      const [players, leagues] = await Promise.all([
+      const [players, leagues, lfaTeams] = await Promise.all([
         searchPlayersAcrossSources(q).catch(() => []),
         searchLeaguesAcrossSources(q, knownLeagueList).catch(() => []),
+        searchLiveFootballTeams(q).catch(() => []),
       ]);
 
-      const payload = { teams: topTeams, players, leagues };
+      // Merge Live Football API teams (deduped by normalized name)
+      if (lfaTeams.length > 0) {
+        const seenNames = new Set(topTeams.map((t) => String(t.name || '').toLowerCase().trim()));
+        for (const lt of lfaTeams) {
+          const nk = lt.name.toLowerCase().trim();
+          if (seenNames.has(nk)) {
+            const existing = topTeams.find((t) => String(t.name || '').toLowerCase().trim() === nk);
+            if (existing && !existing.logo && lt.logo) existing.logo = lt.logo;
+            continue;
+          }
+          seenNames.add(nk);
+          topTeams.push({
+            id: `lfa_${lt.id}`,
+            name: lt.name,
+            subtitle: lt.country || 'World',
+            leagueSlug: 'all',
+            logo: lt.logo,
+          });
+        }
+      }
+
+      const payload = { teams: topTeams.slice(0, 16), players, leagues };
       searchCache.set(key, { expiresAt: Date.now() + 300_000, data: payload });
       res.json(payload);
     } catch (err) {

@@ -41,14 +41,16 @@ type Stage =
   | 'proxy'
   | 'direct'
   | 'alt_cdn'
+  | 'proxy_backup'
   | 'resolved_proxy'
   | 'resolved_direct'
   | 'resolved_alt'
+  | 'resolved_proxy_backup'
   | 'failed';
 
 function getInitialStage(url: string, resolved: boolean): Stage {
   if (!url || isLogoUrlFailed(url)) return 'failed';
-  if (shouldUseLogoProxy()) {
+  if (shouldUseLogoProxy(url)) {
     return resolved ? 'resolved_proxy' : 'proxy';
   }
   return resolved ? 'resolved_direct' : 'direct';
@@ -128,6 +130,10 @@ export function TeamCrest({ src, name, abbreviation, color = '#2563EB', size = '
         setStage('alt_cdn');
         return;
       }
+      if (shouldUseLogoProxy()) {
+        setStage('proxy_backup');
+        return;
+      }
       markLogoUrlFailed(safeSrc);
       const cached = getCachedClientLogo(name, safeSrc);
       if (cached.hit && cached.url && cached.url !== safeSrc) {
@@ -139,7 +145,24 @@ export function TeamCrest({ src, name, abbreviation, color = '#2563EB', size = '
       return;
     }
 
-    if (stage === 'alt_cdn') {
+    if (stage === 'alt_cdn' && safeSrc) {
+      if (shouldUseLogoProxy()) {
+        setStage('proxy_backup');
+        return;
+      }
+      markLogoUrlFailed(safeSrc);
+      const cached = getCachedClientLogo(name, safeSrc);
+      if (cached.hit && cached.url && cached.url !== safeSrc) {
+        setResolvedUrl(cached.url);
+        setStage(getInitialStage(cached.url, true));
+        return;
+      }
+      tryBackupLookup();
+      return;
+    }
+
+    if (stage === 'proxy_backup') {
+      markLogoProxyUnavailable(safeSrc);
       markLogoUrlFailed(safeSrc);
       const cached = getCachedClientLogo(name, safeSrc);
       if (cached.hit && cached.url && cached.url !== safeSrc) {
@@ -163,22 +186,37 @@ export function TeamCrest({ src, name, abbreviation, color = '#2563EB', size = '
         setStage('resolved_alt');
         return;
       }
+      if (shouldUseLogoProxy()) {
+        setStage('resolved_proxy_backup');
+        return;
+      }
       markLogoUrlFailed(resolvedUrl);
       setStage('failed');
       return;
     }
 
     if (stage === 'resolved_alt' && resolvedUrl) {
+      if (shouldUseLogoProxy()) {
+        setStage('resolved_proxy_backup');
+        return;
+      }
+      markLogoUrlFailed(resolvedUrl);
+      setStage('failed');
+      return;
+    }
+
+    if (stage === 'resolved_proxy_backup' && resolvedUrl) {
+      markLogoProxyUnavailable(resolvedUrl);
       markLogoUrlFailed(resolvedUrl);
     }
     setStage('failed');
   }, [stage, safeSrc, name, resolvedUrl, tryBackupLookup]);
 
-  // Auto-advance if a slow mobile WebView stalls without firing onError
+  // Fast 1.8s stall auto-advance so team logos never hang loading
   useEffect(() => {
     if (stage === 'failed' || loadedRef.current) return;
     const unsubscribe =
-      stage === 'proxy' || stage === 'resolved_proxy'
+      stage === 'proxy' || stage === 'resolved_proxy' || stage === 'proxy_backup' || stage === 'resolved_proxy_backup'
         ? subscribeLogoProxyUnavailable(() => {
             if (!loadedRef.current) {
               setStage((prev) => {
@@ -189,7 +227,7 @@ export function TeamCrest({ src, name, abbreviation, color = '#2563EB', size = '
             }
           })
         : () => {};
-    const timeoutMs = stage === 'proxy' || stage === 'direct' ? 5000 : 4000;
+    const timeoutMs = 1800;
     const timer = window.setTimeout(() => {
       if (!loadedRef.current) {
         advanceStage();
@@ -202,11 +240,12 @@ export function TeamCrest({ src, name, abbreviation, color = '#2563EB', size = '
   }, [stage, safeSrc, resolvedUrl, advanceStage]);
 
   let displaySrc = '';
-  if (stage === 'proxy' && safeSrc) displaySrc = toLogoProxyUrl(safeSrc);
+  if ((stage === 'proxy' || stage === 'proxy_backup') && safeSrc) displaySrc = toLogoProxyUrl(safeSrc);
   else if (stage === 'direct' && safeSrc) displaySrc = safeSrc;
   else if (stage === 'alt_cdn' && safeSrc) displaySrc = getAlternateCdnUrl(safeSrc);
-  else if (stage === 'resolved_proxy' && resolvedUrl) displaySrc = toLogoProxyUrl(resolvedUrl);
-  else if (stage === 'resolved_direct' && resolvedUrl) displaySrc = resolvedUrl;
+  else if ((stage === 'resolved_proxy' || stage === 'resolved_proxy_backup') && resolvedUrl) {
+    displaySrc = toLogoProxyUrl(resolvedUrl);
+  } else if (stage === 'resolved_direct' && resolvedUrl) displaySrc = resolvedUrl;
   else if (stage === 'resolved_alt' && resolvedUrl) displaySrc = getAlternateCdnUrl(resolvedUrl);
 
   if (!displaySrc || stage === 'failed') {

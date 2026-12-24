@@ -68,8 +68,21 @@ export function FeaturedMatchCard({
 
   const safeIndex = index % featuredList.length;
   const match = featuredList[safeIndex];
-  const isLive = match.state === 'in';
-  const isPost = match.state === 'post';
+  const statusBlob = `${match.statusName} ${match.statusDetail} ${match.shortDetail}`.toLowerCase();
+  const isPostponed = /postp|canc|aban|susp|forfeit/.test(statusBlob);
+  const isDelayedStatus = /delay|interrupt/.test(statusBlob);
+  const kickoffMs = new Date(match.date).getTime();
+  const ageMs = Number.isFinite(kickoffMs) ? Date.now() - kickoffMs : 0;
+  const isOverdue =
+    match.state === 'pre' &&
+    !isPostponed &&
+    !isDelayedStatus &&
+    Number.isFinite(kickoffMs) &&
+    ageMs >= 15 * 60_000 &&
+    ageMs <= 8 * 3600_000;
+  const isDelayed = isDelayedStatus || isOverdue;
+  const isLive = match.state === 'in' && !isPostponed && !isDelayedStatus;
+  const isPost = match.state === 'post' && !isPostponed && !isDelayedStatus;
   const isSubscribed = subscribedIds.includes(match.id);
 
   return (
@@ -144,7 +157,16 @@ export function FeaturedMatchCard({
 
         {/* Center Time / Live Score */}
         <div className="flex flex-col items-center justify-center min-w-[78px] sm:min-w-[96px]">
-          {isLive || isPost ? (
+          {isDelayed || isPostponed ? (
+            <>
+              <div className="text-[19px] sm:text-[21px] font-extrabold text-white font-mono-num tracking-tight">
+                {formatFeaturedTime(match.date)}
+              </div>
+              <span className="mt-1.5 inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full bg-[#F59E0B]/15 border border-[#F59E0B]/35 text-[11px] font-extrabold text-[#FBBF24]">
+                {isPostponed ? 'Postponed' : 'Delayed'}
+              </span>
+            </>
+          ) : isLive || isPost ? (
             <>
               <div className="font-mono-num text-[30px] sm:text-[34px] font-extrabold text-white leading-none tracking-tight">
                 {match.home.score} <span className="text-[#6B7280] text-[22px]">-</span> {match.away.score}

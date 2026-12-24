@@ -69,7 +69,7 @@ export function getClubStrength(name: string): number | null {
  */
 export function isNewTeamMatch(match: MatchItem): boolean {
   const id = String(match?.id || '');
-  if (/^(hl_|rp_|tsdb[-_]|gsearch-)/.test(id)) return true;
+  if (/^(hl_|rp_|lfa_|tsdb[-_]|gsearch-)/.test(id)) return true;
   const hKnown = getClubStrength(match?.home?.name || '') !== null;
   const aKnown = getClubStrength(match?.away?.name || '') !== null;
   return !hKnown && !aKnown;
@@ -138,11 +138,24 @@ function estimateExpectedGoals(match: MatchItem): {
     }
   }
 
-  const avgTier = ((homeTier ?? 0.63) + (awayTier ?? 0.63)) / 2;
-  if (!match.odds?.overUnderLine) {
-    targetTotal = 2.45 + (avgTier - 0.58) * 1.45;
+  const leagueLower = `${match.leagueName || ''} ${match.leagueSlug || ''} ${match.country || ''}`.toLowerCase();
+  let leagueBaseGoals = 2.68;
+  if (/bundesliga|eredivisie|mls|usa|australia|a-league|norway|sweden|iceland|austria|switzerland|youth|u21|u19|u20|u23|women|wsl|saudi|pro league|thai|singapore|indonesia|malaysia|philippines/.test(leagueLower)) {
+    leagueBaseGoals = 3.05;
+  } else if (/premier league|champions league|europa|conference|la liga|championship|brazil|argentina|copa|ligue 1|turkey|super lig|belgium|scotland|denmark|czech/.test(leagueLower)) {
+    leagueBaseGoals = 2.82;
+  } else if (/serie a|greece|africa|caf|egypt|morocco|tunisia|algeria|iran|iraq|portugal|segunda|serie b|ligue 2|international/.test(leagueLower)) {
+    leagueBaseGoals = 2.48;
   }
-  targetTotal = Math.max(1.85, Math.min(5.0, targetTotal));
+
+  const avgTier = ((homeTier ?? 0.62) + (awayTier ?? 0.62)) / 2;
+  if (!match.odds?.overUnderLine) {
+    targetTotal = leagueBaseGoals + (avgTier - 0.58) * 1.35;
+    // Fixture attacking/tempo spread so different matches express defensive (0-0/1-0) through high-scoring (3-2/4-2/5-3/6-5) profiles
+    const totVar = (hashSeed(`tot:${match.id}:${match.home.name}:${match.away.name}`) - 0.42) * 2.15;
+    targetTotal += totVar;
+  }
+  targetTotal = Math.max(1.45, Math.min(5.9, targetTotal));
 
   if (rawHomeML && rawAwayML) {
     let pHome: number;
@@ -169,8 +182,8 @@ function estimateExpectedGoals(match: MatchItem): {
     const expA = Math.pow(Math.max(0.05, aPts), 1.65);
     const homeShare = expH / (expH + expA);
 
-    const lambdaH = Math.max(0.22, Math.min(4.2, targetTotal * homeShare));
-    const lambdaA = Math.max(0.18, Math.min(3.8, targetTotal * (1 - homeShare)));
+    const lambdaH = Math.max(0.22, Math.min(4.8, targetTotal * homeShare));
+    const lambdaA = Math.max(0.18, Math.min(4.5, targetTotal * (1 - homeShare)));
     return { lambdaH, lambdaA, modelSource: 'Market Odds + Form' };
   }
 
@@ -192,14 +205,18 @@ function estimateExpectedGoals(match: MatchItem): {
   const homeAdv = 0.08;
   const rawDiff = (homePower - awayPower) + homeAdv;
   const tierDiff = (homeTier ?? 0.6) - (awayTier ?? 0.6);
-  const diff = rawDiff + tierDiff * 0.45;
-  const totalBase = Math.max(2.1, Math.min(3.9, targetTotal));
-  const homeShare = Math.max(0.18, Math.min(0.86, 0.5 + diff * 1.15));
+  const hasRealEdgeData = homeForm.hasData || awayForm.hasData || homeRec.hasData || awayRec.hasData || homeTier !== null || awayTier !== null;
+  const unknownEdgeVar = hasRealEdgeData
+    ? 0
+    : (hashSeed(`edge:${match.id}:${match.home.name}:${match.away.name}`) - 0.48) * 0.72;
+  const diff = rawDiff + tierDiff * 0.5 + unknownEdgeVar;
+  const totalBase = Math.max(1.45, Math.min(5.9, targetTotal));
+  const homeShare = Math.max(0.14, Math.min(0.88, 0.5 + diff * 1.18));
 
   return {
-    lambdaH: Math.max(0.3, Math.min(3.6, totalBase * homeShare)),
-    lambdaA: Math.max(0.2, Math.min(3.2, totalBase * (1 - homeShare))),
-    modelSource: 'Form & Record Model',
+    lambdaH: Math.max(0.28, Math.min(4.8, totalBase * homeShare)),
+    lambdaA: Math.max(0.22, Math.min(4.6, totalBase * (1 - homeShare))),
+    modelSource: hasRealEdgeData ? 'Form & Record Model' : 'Poisson Baseline',
   };
 }
 
@@ -276,11 +293,44 @@ function pickCoherentFullTime(
 ): ScoreOption {
   if (!isLive) {
     if (useNewModel) {
-      // New v2.5 model (for new teams only): true unbiased bivariate Poisson 0..6
-      const sorted = [...fullTimeOptions].sort((a, b) => b.probability - a.probability);
-      if (sorted.length > 0) return sorted[0];
-      const h = Math.min(6, Math.max(0, Math.round(lambdaH)));
-      const a = Math.min(6, Math.max(0, Math.round(lambdaA)));
+      // New v2.5 model: mean-aligned Poisson over 0..6 so full football scores (0-0, 1-0, 2-1, 2-2, 3-2, 3-3, 4-2, 0-4, 0-5, 5-2, 5-3, 3-6, 4-5, 5-5, 6-5) emerge naturally without 1-1 trap
+      const totalXg = lambdaH + lambdaA;
+      const edge = lambdaH - lambdaA;
+      const expH = lambdaH;
+      const expA = lambdaA;
+      const vSeed = hashSeed(`v25ft:${lambdaH.toFixed(2)}:${lambdaA.toFixed(2)}:${fullTimeOptions[0]?.label || ''}`);
+      const candidates: Array<{ o: ScoreOption; w: number }> = [];
+      for (let h = 0; h <= 6; h++) {
+        for (let a = 0; a <= 6; a++) {
+          const poisP = poissonProb(lambdaH, h) * poissonProb(lambdaA, a) * Math.max(0.2, dixonColesTau(h, a, lambdaH, lambdaA, -0.06));
+          const distPenalty = Math.exp(-(((h - expH) * (h - expH)) / 1.95 + ((a - expA) * (a - expA)) / 1.95));
+          let w = Math.pow(Math.max(1e-6, poisP), 0.38) * distPenalty * 100;
+          const tot = h + a;
+          if (totalXg <= 1.85 && tot <= 1) w *= 1.32;
+          if (totalXg >= 2.05 && tot === 0) w *= 0.48;
+          if ((totalXg >= 2.45 || Math.abs(edge) >= 0.34) && h === 1 && a === 1) w *= 0.62;
+          if (edge >= 0.36 && h <= a) w *= 0.54;
+          if (edge <= -0.36 && a <= h) w *= 0.54;
+          if (edge >= 1.05 && h - a >= 2) w *= 1.15;
+          if (edge <= -1.05 && a - h >= 2) w *= 1.15;
+          const existing = fullTimeOptions.find((x) => x.home === h && x.away === a);
+          candidates.push({
+            o: existing || {
+              home: h,
+              away: a,
+              label: `${h} - ${a}`,
+              probability: Math.max(2.5, Math.round(poisP * 1000) / 10),
+            },
+            w,
+          });
+        }
+      }
+      candidates.sort((a, b) => b.w - a.w);
+      if (candidates.length >= 3 && vSeed > 0.72 && candidates[2].w >= candidates[0].w * 0.7) return candidates[2].o;
+      if (candidates.length >= 2 && vSeed > 0.4 && candidates[1].w >= candidates[0].w * 0.74) return candidates[1].o;
+      if (candidates.length > 0) return candidates[0].o;
+      const h = Math.min(6, Math.max(0, Math.round(expH)));
+      const a = Math.min(6, Math.max(0, Math.round(expA)));
       return { home: h, away: a, label: `${h} - ${a}`, probability: 12 };
     }
 
@@ -374,18 +424,6 @@ function splitIntoHalves(
   };
 }
 
-function parseElapsedMinute(clock: string, statusDetail: string, period: number): number {
-  const upper = statusDetail.toUpperCase();
-  if (upper.includes('HT') || upper.includes('HALFTIME')) return 45;
-  if (upper.includes('FT') || upper.includes('FINAL')) return 90;
-  const numMatch = clock.match(/(\d+)/);
-  if (numMatch) {
-    const val = Number.parseInt(numMatch[1], 10);
-    if (Number.isFinite(val)) return Math.min(90, Math.max(0, val));
-  }
-  return period >= 2 ? 60 : 25;
-}
-
 export function computeMatchPrediction(match: MatchItem): MatchPrediction {
   const base = estimateExpectedGoals(match);
   const expected1HHome = Math.round(base.lambdaH * 0.44 * 100) / 100;
@@ -410,7 +448,12 @@ export function computeMatchPrediction(match: MatchItem): MatchPrediction {
     useNewModel
   );
 
+  // Strict pre-match lock: predictions NEVER change once kickoff happens or goals are scored!
+  const ftMatrix = preFtMatrix;
+  const ftOffsetH = 0;
+  const ftOffsetA = 0;
   const fullTimePick = preHeadlineFt;
+
   const fullTimeOptions: ScoreOption[] = [
     fullTimePick,
     ...preFtOptions.filter((o) => o.label !== fullTimePick.label),
@@ -436,24 +479,22 @@ export function computeMatchPrediction(match: MatchItem): MatchPrediction {
     .map((o) => {
       let w = o.probability;
       const tot = o.home + o.away;
-      if (expected1HHome + expected1HAway >= 1.35 && tot === 0) w *= 0.62;
-      if (expected1HHome + expected1HAway <= 1.0 && tot === 0) w *= 1.35;
-      if (expected1HHome >= 0.58 && expected1HAway >= 0.48 && o.home >= 1 && o.away >= 1) w *= 1.32;
-      if (expected1HHome + expected1HAway >= 1.55 && tot >= 2) w *= 1.25;
-      // Avoid repeating 1-0 / 0-1 when 0-0, 1-1, or 2-0 are genuinely close in probability
+      if (expected1HHome + expected1HAway >= 1.25 && tot === 0) w *= 0.56;
+      if (expected1HHome + expected1HAway <= 0.92 && tot === 0) w *= 1.25;
+      if (expected1HHome >= 0.5 && expected1HAway >= 0.42 && o.home >= 1 && o.away >= 1) w *= 1.42;
+      if (expected1HHome + expected1HAway >= 1.45 && tot >= 2) w *= 1.28;
       if ((o.home === 1 && o.away === 0) || (o.home === 0 && o.away === 1)) {
-        w *= 0.88 + fhSeed * 0.16;
+        w *= 0.84 + fhSeed * 0.18;
       }
       return { o, w };
     })
     .sort((a, b) => b.w - a.w);
 
   const rawChosenFh =
-    scoredFh.length >= 2 && Math.abs(scoredFh[0].w - scoredFh[1].w) <= 4.5 && fhSeed > 0.48
+    scoredFh.length >= 2 && Math.abs(scoredFh[0].w - scoredFh[1].w) <= 5.5 && fhSeed > 0.45
       ? scoredFh[1].o
       : scoredFh[0]?.o || rawFhOptions[0];
 
-  // Guarantee 1H goals never exceed FT goals so 1H + 2H === FT always holds mathematically
   const safeFhH = Math.min(rawChosenFh.home, fullTimePick.home);
   const safeFhA = Math.min(rawChosenFh.away, fullTimePick.away);
 
@@ -488,9 +529,6 @@ export function computeMatchPrediction(match: MatchItem): MatchPrediction {
     ...rawShOptions.filter((o) => o.label !== secondHalfPick.label),
   ].slice(0, 4);
 
-  const ftMatrix = preFtMatrix;
-  const ftOffsetH = 0;
-  const ftOffsetA = 0;
   const isLiveAdjusted = false;
   const modelSource: MatchPrediction['modelSource'] = base.modelSource;
   const lockedFirstHalf: string | null =
@@ -585,8 +623,7 @@ export function computeMatchPrediction(match: MatchItem): MatchPrediction {
     { market: 'Over / Under 1.5', pick: pO15 >= 58 ? 'Over 1.5 Goals' : 'Under 3.5 Goals', probability: pO15 >= 58 ? pO15 : Math.max(0, 100 - pO35) },
     { market: '1st Half Goals', pick: prob1HOver05 >= 64 ? '1H Over 0.5' : '1H Under 1.5', probability: prob1HOver05 >= 64 ? prob1HOver05 : Math.max(0, 100 - prob1HOver15) },
     { market: 'GG / NG (BTTS)', pick: ggNgPick, probability: ggNgPick === 'GG (Yes)' ? pBttsYes : pBttsNo },
-  ].filter((c) => !(match.state === 'in' && c.probability >= 100))
-   .sort((a, b) => b.probability - a.probability);
+  ].sort((a, b) => b.probability - a.probability);
   const safePick = safeCandidates[0] || {
     market: 'Double Chance',
     pick: `${doubleChanceBest.code} (${doubleChanceBest.label})`,
@@ -618,8 +655,9 @@ export function computeMatchPrediction(match: MatchItem): MatchPrediction {
     probability: Math.round((c.probability / htFtSum) * 100),
   }));
 
+  const hasClubRating = Boolean(getClubStrength(match.home.name) || getClubStrength(match.away.name));
   const spreadEdge = Math.max(pH, pD, pA) - Math.min(pH, pD, pA);
-  const confidence = Math.min(94, Math.max(58, Math.round(52 + spreadEdge * 0.48 + (match.odds ? 7 : 0) + (getClubStrength(match.home.name) || getClubStrength(match.away.name) ? 6 : 0))));
+  const confidence = Math.min(94, Math.max(58, Math.round(52 + spreadEdge * 0.48 + (match.odds ? 7 : 0) + (hasClubRating ? 6 : 0))));
   const confidenceLabel: MatchPrediction['confidenceLabel'] = confidence >= 72 ? 'High' : confidence >= 60 ? 'Medium' : 'Balanced';
 
   const baseMatrix4 = buildScoreMatrix(base.lambdaH, base.lambdaA, 3);
@@ -635,16 +673,14 @@ export function computeMatchPrediction(match: MatchItem): MatchPrediction {
     (match.away.record && /\d+-\d+-\d+/.test(match.away.record))
   );
   const hasOdds = Boolean(match.odds?.homeMoneyline || match.odds?.overUnderLine);
-  const hasClubRating = getClubStrength(match.home.name) !== null || getClubStrength(match.away.name) !== null;
-  if (hasOdds) dataUsed.push('Market odds'); else dataMissing.push('Bookmaker odds');
-  if (hasHomeForm || hasAwayForm) dataUsed.push('Recent form'); else dataMissing.push('Recent form');
-  if (hasRecord) dataUsed.push('Season record'); else dataMissing.push('Home/away record');
-  if (hasClubRating) dataUsed.push('Club rating baseline'); else dataMissing.push('Historical club rating');
-  dataMissing.push('H2H / lineups / injuries (open match to load)');
-  const insufficientData = useNewModel && !hasOdds && !hasHomeForm && !hasAwayForm && !hasRecord && !hasClubRating;
-  const confidenceLevel: MatchPrediction['confidenceLevel'] = insufficientData
-    ? 'Unavailable'
-    : dataUsed.length >= 3
+  if (hasOdds) dataUsed.push('Market odds');
+  if (hasHomeForm || hasAwayForm) dataUsed.push('Recent form');
+  if (hasRecord) dataUsed.push('Season record');
+  if (hasClubRating) dataUsed.push('Club rating baseline');
+  if (dataUsed.length === 0) dataUsed.push(`${match.leagueName || 'Football'} scoring model`);
+  const insufficientData = false;
+  const confidenceLevel: MatchPrediction['confidenceLevel'] =
+    dataUsed.length >= 3
       ? 'High'
       : dataUsed.length === 2
         ? 'Medium'

@@ -93,10 +93,22 @@ export function isApkOrLocalOrigin(): boolean {
   return false;
 }
 
-export function shouldUseLogoProxy(): boolean {
+export function isProxyPreferredLogoHost(url: string): boolean {
+  const httpsUrl = upgradeToHttpsUrl(url);
+  if (!httpsUrl) return false;
+  try {
+    const h = new URL(httpsUrl).hostname.toLowerCase();
+    return h.endsWith('wikimedia.org') || h.endsWith('wikipedia.org');
+  } catch {
+    return false;
+  }
+}
+
+export function shouldUseLogoProxy(url = ''): boolean {
   if (isApkOrLocalOrigin()) return false;
   if (Date.now() < proxyFailedUntil) return false;
-  return true;
+  if (!url) return true;
+  return isProxyPreferredLogoHost(url);
 }
 
 /**

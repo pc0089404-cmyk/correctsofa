@@ -660,6 +660,22 @@ export async function fetchMatchSummaryWithFallback(eventId: string): Promise<Ma
       isOwnGoal: Boolean(d?.ownGoal),
     }));
 
+    const statusObj = comp?.status || {};
+    const statusType = statusObj?.type || {};
+    const statusName = String(statusType?.name || '');
+    const statusDetail = String(statusType?.detail || '');
+    const shortDetail = String(statusType?.shortDetail || '');
+    const displayClock = String(statusObj?.displayClock || '');
+    const period = Number(statusObj?.period || 0);
+    const hScoreNum = Number.parseInt(String(homeComp?.score ?? '0'), 10);
+    const aScoreNum = Number.parseInt(String(awayComp?.score ?? '0'), 10);
+    const normalizedLiveState: 'pre' | 'in' | 'post' =
+      matchState === 'in'
+        ? 'in'
+        : matchState === 'post' || /POSTPONED|CANCELED|CANCELLED|ABANDONED|FORFEIT/i.test(statusName)
+          ? 'post'
+          : 'pre';
+
     return {
       matchId: eventId,
       leagueName,
@@ -682,6 +698,18 @@ export async function fetchMatchSummaryWithFallback(eventId: string): Promise<Ma
       incidents,
       h2hNotes: [],
       lastFiveGames: Array.isArray(json.lastFiveGames) ? json.lastFiveGames.slice(0, 2) : [],
+      liveScore: {
+        homeScore: Number.isFinite(hScoreNum) ? hScoreNum : 0,
+        awayScore: Number.isFinite(aScoreNum) ? aScoreNum : 0,
+        firstHalfHome: null,
+        firstHalfAway: null,
+        matchState: normalizedLiveState,
+        statusName,
+        statusDetail,
+        shortDetail,
+        displayClock,
+        period,
+      },
     };
   } catch {
     return null;
@@ -758,11 +786,16 @@ function bestLocalWebScore(
   bttsBoost: number,
   drawBoost: number,
   shShare: number,
-  useNewModel = false
+  useNewModel = false,
+  offsetH = 0,
+  offsetA = 0
 ): { ft: string; ht: string; sh: string; winner: '1' | 'X' | '2'; btts: 'GG' | 'NG' } {
-  const rho = -0.11;
+  const rho = -0.06;
   const edge = lh - la;
   const maxG = useNewModel ? 6 : 5;
+  const totalRem = lh + la;
+  const expH = lh;
+  const expA = la;
   const candidates: Array<{ h: number; a: number; score: number }> = [];
   for (let h = 0; h <= maxG; h++) {
     for (let a = 0; a <= maxG; a++) {
@@ -771,25 +804,32 @@ function bestLocalWebScore(
       else if (h === 0 && a === 1) tau = 1 + lh * rho;
       else if (h === 1 && a === 0) tau = 1 + la * rho;
       else if (h === 1 && a === 1) tau = 1 - rho;
-      let p = localPoisson(lh, h) * localPoisson(la, a) * Math.max(0.15, tau);
+      const pois = localPoisson(lh, h) * localPoisson(la, a) * Math.max(0.15, tau);
+      const fh = Math.min(6, h + offsetH);
+      const fa = Math.min(6, a + offsetA);
+      let p = pois;
       if (useNewModel) {
-        if (lh + la >= 2.2 && h === 0 && a === 0) p *= 0.92;
-        if (lh >= 0.85 && la >= 0.68 && h >= 1 && a >= 1) p *= Math.min(1.06, Math.max(0.95, 1 + (bttsBoost - 1.2) * 0.4));
-        if (h === a) p *= drawBoost;
-        if (edge >= 0.55 && h <= a) p *= 0.72;
-        if (edge <= -0.55 && a <= h) p *= 0.72;
+        const align = Math.exp(-(((h - expH) * (h - expH)) / 1.95 + ((a - expA) * (a - expA)) / 1.95));
+        p = Math.pow(Math.max(1e-6, pois), 0.38) * align;
+        if (offsetH + offsetA === 0 && totalRem <= 1.85 && fh + fa <= 1) p *= 1.3;
+        if (offsetH + offsetA === 0 && totalRem >= 2.0 && fh === 0 && fa === 0) p *= 0.48;
+        if (offsetH + offsetA === 0 && (totalRem >= 2.48 || Math.abs(edge) >= 0.34) && fh === 1 && fa === 1) p *= 0.62;
+        if (fh >= 1 && fa >= 1) p *= Math.pow(Math.max(0.5, bttsBoost), 0.55);
+        if (fh === fa) p *= Math.pow(Math.max(0.5, drawBoost), 0.55);
+        if (edge >= 0.36 && h <= a) p *= 0.54;
+        if (edge <= -0.36 && a <= h) p *= 0.54;
       } else {
-        if (lh + la >= 2.3 && h === 0 && a === 0) p *= 0.55;
-        if (lh >= 0.85 && la >= 0.68 && h >= 1 && a >= 1) p *= bttsBoost;
-        if (h === a) p *= drawBoost;
+        if (offsetH + offsetA === 0 && lh + la >= 2.3 && fh === 0 && fa === 0) p *= 0.55;
+        if (lh >= 0.85 && la >= 0.68 && fh >= 1 && fa >= 1) p *= bttsBoost;
+        if (fh === fa) p *= drawBoost;
         if (edge >= 0.4 && h <= a) p *= 0.52;
         if (edge <= -0.4 && a <= h) p *= 0.52;
       }
-      candidates.push({ h, a, score: p });
+      candidates.push({ h: fh, a: fa, score: p });
     }
   }
   candidates.sort((a, b) => b.score - a.score);
-  const top = candidates[0] || { h: 1, a: 1 };
+  const top = candidates[0] || { h: offsetH + 1, a: offsetA + 1 };
   const htH = Math.min(top.h, Math.round(top.h * (1 - shShare)));
   const htA = Math.min(top.a, Math.round(top.a * (1 - shShare)));
   const shH = top.h - htH;
@@ -809,10 +849,11 @@ function buildLocal36WebConsensus(match: MatchItem): ConsensusPrediction {
   const isFinished = match.state === 'post';
   const finalScore = isFinished ? `${match.home.score}-${match.away.score}` : null;
 
+  // Strictly pre-match deterministic consensus (never shifts when live goals are scored)
   const votes: WebsiteVote[] = CLIENT_CONSENSUS_WEBS.map((w) => {
-    const lh = Math.max(0.22, Math.min(4.2, pred.expectedHome * w.hMult));
-    const la = Math.max(0.18, Math.min(3.8, pred.expectedAway * w.aMult));
-    const pick = bestLocalWebScore(lh, la, w.bttsBoost, w.drawBoost, w.shShare, useNewModel);
+    const lh = Math.max(0.18, Math.min(4.4, pred.expectedHome * w.hMult));
+    const la = Math.max(0.16, Math.min(4.0, pred.expectedAway * w.aMult));
+    const pick = bestLocalWebScore(lh, la, w.bttsBoost, w.drawBoost, w.shShare, useNewModel, 0, 0);
     const isWon = isFinished && finalScore ? pick.ft === finalScore : null;
 
     return {
@@ -933,6 +974,17 @@ export async function fetchConsensusWithFallback(
         matchDate: match.date,
         scoreSig,
         forceRefresh,
+        matchState: match.state,
+        homeScore: match.home.score,
+        awayScore: match.away.score,
+        displayClock: match.displayClock,
+        period: match.period,
+        homeForm: match.home.form,
+        awayForm: match.away.form,
+        homeRecord: match.home.record,
+        awayRecord: match.away.record,
+        homeFirstHalfScore: match.home.firstHalfScore,
+        awayFirstHalfScore: match.away.firstHalfScore,
       }),
     }
   );

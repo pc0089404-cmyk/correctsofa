@@ -110,7 +110,7 @@ export interface MatchPrediction {
   htFtOptions: { code: string; label: string; probability: number }[];
   confidence: number;
   confidenceLabel: 'High' | 'Medium' | 'Balanced';
-  modelSource: 'Market Odds + Form' | 'Form & Record Model' | 'Live In-Play Model';
+  modelSource: 'Market Odds + Form' | 'Form & Record Model' | 'Live In-Play Model' | 'Live In-Play Feed' | 'Poisson Baseline';
   isLiveAdjusted: boolean;
   lockedFirstHalf: string | null;
   dataUsed?: string[];
@@ -274,6 +274,18 @@ export interface MatchSummary {
   incidents: MatchIncident[];
   h2hNotes: string[];
   lastFiveGames?: Record<string, any>[];
+  liveScore?: {
+    homeScore: number;
+    awayScore: number;
+    firstHalfHome: number | null;
+    firstHalfAway: number | null;
+    matchState: MatchState;
+    statusName: string;
+    statusDetail: string;
+    shortDetail: string;
+    displayClock: string;
+    period: number;
+  };
 }
 
 export interface StandingRow {

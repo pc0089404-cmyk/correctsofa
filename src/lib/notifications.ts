@@ -6,6 +6,7 @@ export type MatchAlertType =
   | 'kickoff'
   | 'goal'
   | 'penalty'
+  | 'correction'
   | 'redcard'
   | 'halftime'
   | 'secondhalf'
@@ -281,6 +282,7 @@ function playPresetAudio(ctx: AudioContext, type: MatchAlertType, preset: SoundP
         playTone(ctx, 987.77, 0.28, 0.28, 0.20, 'sine');
         break;
       case 'redcard':
+      case 'correction':
         playTone(ctx, 329.63, 0.0, 0.16, 0.22, 'triangle', 277.18);
         playTone(ctx, 261.63, 0.2, 0.26, 0.22, 'triangle', 220.0);
         break;
@@ -616,6 +618,40 @@ export function detectMatchAlerts(
           teamLogo: team?.logo,
           teamName: team?.shortName,
           minute: inc.minute || next.displayClock,
+          timestamp: now,
+        });
+      }
+    }
+
+    // Score/Goal: Score Correction (home or away goal disallowed)
+    if (prev.state === 'in' && next.state === 'in') {
+      if (next.home.score < prev.home.score) {
+        events.push({
+          id: `${next.id}-corr-h-${next.home.score}-${next.away.score}-${Date.now()}`,
+          matchId: next.id,
+          type: 'correction',
+          category: 'scoreGoal',
+          title: `Score Correction • ${next.home.shortName}`,
+          body: `Goal disallowed • ${next.home.shortName} ${score} ${next.away.shortName}`,
+          scoreLabel: score,
+          teamLogo: next.home.logo,
+          teamName: next.home.shortName,
+          minute: next.displayClock || '',
+          timestamp: now,
+        });
+      }
+      if (next.away.score < prev.away.score) {
+        events.push({
+          id: `${next.id}-corr-a-${next.home.score}-${next.away.score}-${Date.now()}`,
+          matchId: next.id,
+          type: 'correction',
+          category: 'scoreGoal',
+          title: `Score Correction • ${next.away.shortName}`,
+          body: `Goal disallowed • ${next.home.shortName} ${score} ${next.away.shortName}`,
+          scoreLabel: score,
+          teamLogo: next.away.logo,
+          teamName: next.away.shortName,
+          minute: next.displayClock || '',
           timestamp: now,
         });
       }

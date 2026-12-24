@@ -3,6 +3,7 @@ import {
   Activity,
   ArrowLeft,
   Bell,
+  Calendar,
   ChevronDown,
   ChevronLeft,
   ChevronRight,
@@ -131,7 +132,7 @@ function loadTodayMatchesSnapshot(todayCompact: string, allowStale = false): Mat
       parsed?.date === todayCompact &&
       Array.isArray(parsed.matches) &&
       parsed.matches.length > 0 &&
-      (allowStale || (typeof parsed.savedAt === 'number' && Date.now() - parsed.savedAt < 5 * 60_000))
+      (allowStale || (typeof parsed.savedAt === 'number' && Date.now() - parsed.savedAt < 25_000))
     ) {
       return parsed.matches.map((m) => ({
         ...m,
@@ -165,6 +166,13 @@ function matchesSignature(list: MatchItem[]): string {
     .join('|');
 }
 
+function toInputDateValue(d: Date): string {
+  const y = d.getFullYear();
+  const m = String(d.getMonth() + 1).padStart(2, '0');
+  const day = String(d.getDate()).padStart(2, '0');
+  return `${y}-${m}-${day}`;
+}
+
 function getRelativeLabel(d: Date): string {
   const today = new Date();
   today.setHours(0, 0, 0, 0);
@@ -174,6 +182,9 @@ function getRelativeLabel(d: Date): string {
   if (diffDays === 0) return 'Today';
   if (diffDays === 1) return 'Tomorrow';
   if (diffDays === -1) return 'Yesterday';
+  if (target.getFullYear() !== today.getFullYear()) {
+    return target.toLocaleDateString([], { month: 'short', day: 'numeric', year: 'numeric' });
+  }
   return target.toLocaleDateString([], { weekday: 'short', month: 'short', day: 'numeric' });
 }
 
@@ -482,6 +493,7 @@ export default function App() {
 
   // Selected date state
   const [selectedDate, setSelectedDate] = useState<Date>(() => new Date());
+  const [datePickerOpen, setDatePickerOpen] = useState(false);
   const dateCompact = useMemo(() => formatCompactDate(selectedDate), [selectedDate]);
   const isViewingToday = useMemo(() => formatCompactDate(new Date()) === dateCompact, [dateCompact]);
 
@@ -632,6 +644,7 @@ export default function App() {
       const samples: Record<MatchAlertType, { title: string; body: string; min: string; cat: keyof AlertCategoryPrefs }> = {
         goal: { title: 'GOAL! PSG  2 - 0', body: "Mbappé 34' • PSG vs Lens", min: "34'", cat: 'scoreGoal' },
         penalty: { title: 'PENALTY • PSG', body: 'Awarded in the box • PSG 1 - 0 Lens', min: "28'", cat: 'scoreGoal' },
+        correction: { title: 'Score Correction • PSG', body: 'Goal disallowed • PSG 1 - 0 Lens', min: "36'", cat: 'scoreGoal' },
         redcard: { title: 'RED CARD • Lens', body: "Sent off 61' • PSG 2 - 0 Lens", min: "61'", cat: 'info' },
         kickoff: { title: 'Kickoff • PSG vs Lens', body: 'Ligue 1', min: "1'", cat: 'startFinish' },
         halftime: { title: 'HT PSG 1 - 0 Lens', body: 'Half-time', min: 'HT', cat: 'startFinish' },
@@ -720,7 +733,7 @@ export default function App() {
           incidents: Array.isArray(m?.incidents) ? m.incidents : [],
         }));
 
-        // Detect live Score Corrections (score drops during polling -> flag specific team for 4 min + toast)
+        // Track live Score Corrections silently for inside-match view (notifications only fire if user enabled alerts for the match)
         const nowTs = Date.now();
         const prevMap = new Map(prevMatchesRef.current.map((pm) => [pm.id, pm]));
         const list = rawList.map((m) => {
@@ -728,14 +741,12 @@ export default function App() {
           let entry = scoreCorrectionsRef.current.get(m.id);
           if (prev && prev.state === 'in' && m.state === 'in') {
             if (prev.home.score > m.home.score) {
-              entry = { ...(entry || {}), homeUntil: nowTs + 4 * 60_000 };
+              entry = { ...(entry || {}), homeUntil: nowTs + 15 * 60_000 };
               scoreCorrectionsRef.current.set(m.id, entry);
-              showToast(`Score Correction: ${m.home.shortName} goal disallowed (${m.home.score}-${m.away.score})`);
             }
             if (prev.away.score > m.away.score) {
-              entry = { ...(entry || {}), awayUntil: nowTs + 4 * 60_000 };
+              entry = { ...(entry || {}), awayUntil: nowTs + 15 * 60_000 };
               scoreCorrectionsRef.current.set(m.id, entry);
-              showToast(`Score Correction: ${m.away.shortName} goal disallowed (${m.home.score}-${m.away.score})`);
             }
           }
           const homeCorrected = Boolean(m.home.scoreCorrected || (entry?.homeUntil && entry.homeUntil > nowTs));
@@ -859,7 +870,7 @@ export default function App() {
     let dirtyStorage = false;
     if (!pred) {
       try {
-        const saved = window.localStorage.getItem(`correctsofa-locked-pred-v3-${m.id}`);
+        const saved = window.localStorage.getItem(`correctsofa-locked-pred-v4-${m.id}`);
         if (saved) {
           const parsed = JSON.parse(saved) as MatchPrediction;
           const reconciled = reconcilePredictionMarkets(parsed, m);
@@ -895,7 +906,7 @@ export default function App() {
     }
     if (dirtyStorage) {
       try {
-        window.localStorage.setItem(`correctsofa-locked-pred-v3-${m.id}`, JSON.stringify(pred));
+        window.localStorage.setItem(`correctsofa-locked-pred-v4-${m.id}`, JSON.stringify(pred));
       } catch {
         // ignore quota errors
       }
@@ -1022,7 +1033,10 @@ export default function App() {
   }, [countryFilterQuery]);
 
   const selectedMatch = useMemo(() => {
-    if (customSelectedMatch) return customSelectedMatch;
+    if (customSelectedMatch) {
+      const liveHit = matches.find((m) => m.id === customSelectedMatch.id);
+      return liveHit || customSelectedMatch;
+    }
     return matches.find((m) => m.id === selectedMatchId) || filteredMatches[0] || null;
   }, [customSelectedMatch, matches, filteredMatches, selectedMatchId]);
 
@@ -1216,10 +1230,90 @@ export default function App() {
     });
   };
 
-  const handleSelectMatch = useCallback((id: string) => {
-    setSelectedMatchId(id);
-    if (window.innerWidth < 1024) setMobileDrawerOpen(true);
-  }, []);
+  const handleSelectMatch = useCallback(
+    (id: string) => {
+      setSelectedMatchId(id);
+      if (window.innerWidth < 1024) setMobileDrawerOpen(true);
+      if (isViewingToday && !activeLeagueView) {
+        void fetchMatches(dateCompact, true);
+      }
+    },
+    [isViewingToday, activeLeagueView, dateCompact, fetchMatches]
+  );
+
+  const handleLiveMatchSync = useCallback(
+    (patch: {
+      id: string;
+      state: MatchItem['state'];
+      homeScore: number;
+      awayScore: number;
+      firstHalfHome: number | null;
+      firstHalfAway: number | null;
+      displayClock: string;
+      shortDetail: string;
+      statusDetail: string;
+      statusName: string;
+      period: number;
+    }) => {
+      const applyPatch = (m: MatchItem): MatchItem => {
+        if (m.id !== patch.id) return m;
+        if (
+          m.state === patch.state &&
+          m.home.score === patch.homeScore &&
+          m.away.score === patch.awayScore &&
+          m.displayClock === patch.displayClock &&
+          m.shortDetail === patch.shortDetail &&
+          m.period === patch.period
+        ) {
+          return m;
+        }
+        const nowTs = Date.now();
+        let entry = scoreCorrectionsRef.current.get(m.id);
+        if (m.state === 'in' && patch.state === 'in') {
+          if (patch.homeScore < m.home.score) {
+            entry = { ...(entry || {}), homeUntil: nowTs + 15 * 60_000 };
+            scoreCorrectionsRef.current.set(m.id, entry);
+          }
+          if (patch.awayScore < m.away.score) {
+            entry = { ...(entry || {}), awayUntil: nowTs + 15 * 60_000 };
+            scoreCorrectionsRef.current.set(m.id, entry);
+          }
+        }
+        const homeCorrected = Boolean(m.home.scoreCorrected || (entry?.homeUntil && entry.homeUntil > nowTs));
+        const awayCorrected = Boolean(m.away.scoreCorrected || (entry?.awayUntil && entry.awayUntil > nowTs));
+        return {
+          ...m,
+          state: patch.state,
+          statusName: patch.statusName || m.statusName,
+          statusDetail: patch.statusDetail || m.statusDetail,
+          shortDetail: patch.shortDetail || m.shortDetail,
+          displayClock: patch.displayClock,
+          period: patch.period,
+          home: {
+            ...m.home,
+            score: patch.homeScore,
+            firstHalfScore: patch.firstHalfHome ?? m.home.firstHalfScore,
+            scoreCorrected: homeCorrected,
+          },
+          away: {
+            ...m.away,
+            score: patch.awayScore,
+            firstHalfScore: patch.firstHalfAway ?? m.away.firstHalfScore,
+            scoreCorrected: awayCorrected,
+          },
+        };
+      };
+
+      setMatches((prev) => prev.map(applyPatch));
+      setCustomSelectedMatch((prev) => (prev ? applyPatch(prev) : prev));
+      const cached = matchesCacheRef.current.get(dateCompact);
+      if (cached) {
+        matchesCacheRef.current.set(dateCompact, cached.map(applyPatch));
+      }
+      prevMatchesRef.current = prevMatchesRef.current.map(applyPatch);
+    },
+    [dateCompact]
+  );
 
   const handleUpdateProfile = useCallback(
     (next: PersonalProfilePrefs) => {
@@ -1739,34 +1833,110 @@ export default function App() {
                     {liveCount > 0 && <span className="font-mono-num text-[13px]">{liveCount}</span>}
                   </button>
 
-                  <div className="flex-1 min-w-[168px] h-11 rounded-full bg-[#0B0E14] border border-[#5C7CFA]/20 flex items-center justify-between px-1.5">
-                    <button
-                      type="button"
-                      aria-label="Previous day"
-                      onClick={() => {
-                        setActiveLeagueView(null);
-                        setActiveTeam(null);
-                        setSelectedDate((d) => addDays(d, -1));
-                      }}
-                      className="w-9 h-9 rounded-full inline-flex items-center justify-center text-[#8DA2FF] hover:bg-[#5C7CFA]/15 cursor-pointer"
-                    >
-                      <ChevronLeft className="w-5 h-5" />
-                    </button>
-                    <span className="text-[14px] font-bold text-[#8DA2FF] truncate px-1">
-                      {activeLeagueView ? activeLeagueView.name : getRelativeLabel(selectedDate)}
-                    </span>
-                    <button
-                      type="button"
-                      aria-label="Next day"
-                      onClick={() => {
-                        setActiveLeagueView(null);
-                        setActiveTeam(null);
-                        setSelectedDate((d) => addDays(d, 1));
-                      }}
-                      className="w-9 h-9 rounded-full inline-flex items-center justify-center text-[#8DA2FF] hover:bg-[#5C7CFA]/15 cursor-pointer"
-                    >
-                      <ChevronRight className="w-5 h-5" />
-                    </button>
+                  <div className="relative flex-1 min-w-[168px]">
+                    <div className="h-11 rounded-full bg-[#0B0E14] border border-[#5C7CFA]/20 flex items-center justify-between px-1.5">
+                      <button
+                        type="button"
+                        aria-label="Previous day"
+                        onClick={() => {
+                          setActiveLeagueView(null);
+                          setActiveTeam(null);
+                          setCustomSelectedMatch(null);
+                          setDatePickerOpen(false);
+                          setSelectedDate((d) => addDays(d, -1));
+                        }}
+                        className="w-9 h-9 rounded-full inline-flex items-center justify-center text-[#8DA2FF] hover:bg-[#5C7CFA]/15 cursor-pointer"
+                      >
+                        <ChevronLeft className="w-5 h-5" />
+                      </button>
+                      <button
+                        type="button"
+                        aria-label="Choose date or past season"
+                        onClick={() => {
+                          if (!activeLeagueView) setDatePickerOpen((p) => !p);
+                        }}
+                        className="flex-1 min-w-0 h-9 px-2 rounded-full inline-flex items-center justify-center gap-1.5 text-[14px] font-bold text-[#8DA2FF] hover:text-white hover:bg-[#5C7CFA]/10 truncate cursor-pointer"
+                      >
+                        {!activeLeagueView && <Calendar className="w-3.5 h-3.5 shrink-0 opacity-80" />}
+                        <span className="truncate">
+                          {activeLeagueView ? activeLeagueView.name : getRelativeLabel(selectedDate)}
+                        </span>
+                      </button>
+                      <button
+                        type="button"
+                        aria-label="Next day"
+                        onClick={() => {
+                          setActiveLeagueView(null);
+                          setActiveTeam(null);
+                          setCustomSelectedMatch(null);
+                          setDatePickerOpen(false);
+                          setSelectedDate((d) => addDays(d, 1));
+                        }}
+                        className="w-9 h-9 rounded-full inline-flex items-center justify-center text-[#8DA2FF] hover:bg-[#5C7CFA]/15 cursor-pointer"
+                      >
+                        <ChevronRight className="w-5 h-5" />
+                      </button>
+                    </div>
+
+                    {datePickerOpen && !activeLeagueView && (
+                      <div className="absolute left-0 right-0 sm:left-auto sm:w-72 top-13 z-30 rounded-2xl bg-[#0D1322] border border-[#5C7CFA]/35 shadow-[0_14px_36px_rgba(0,0,0,0.65)] p-3.5 space-y-3">
+                        <div className="flex items-center justify-between">
+                          <span className="text-[12px] font-bold text-white">Jump to Date (Any Year)</span>
+                          <button
+                            type="button"
+                            onClick={() => setDatePickerOpen(false)}
+                            aria-label="Close date picker"
+                            className="w-6 h-6 rounded-full bg-[#141E36] text-[#94A3B8] hover:text-white inline-flex items-center justify-center cursor-pointer"
+                          >
+                            <X className="w-3.5 h-3.5" />
+                          </button>
+                        </div>
+                        <input
+                          type="date"
+                          min="1950-01-01"
+                          max="2030-12-31"
+                          value={toInputDateValue(selectedDate)}
+                          onChange={(e) => {
+                            const val = e.target.value;
+                            const m = val.match(/^(\d{4})-(\d{2})-(\d{2})$/);
+                            if (!m) return;
+                            const next = new Date(Number(m[1]), Number(m[2]) - 1, Number(m[3]), 12, 0, 0);
+                            if (!Number.isNaN(next.getTime())) {
+                              setActiveLeagueView(null);
+                              setActiveTeam(null);
+                              setCustomSelectedMatch(null);
+                              setSelectedDate(next);
+                              setDatePickerOpen(false);
+                            }
+                          }}
+                          style={{ colorScheme: 'dark' }}
+                          className="w-full h-10 px-3 rounded-xl bg-[#060911] border border-[#263354] text-[13.5px] font-mono-num text-white focus:outline-none focus:border-[#5C7CFA]"
+                        />
+                        <div className="grid grid-cols-4 gap-1.5 text-[11.5px] font-bold">
+                          {[
+                            { label: 'Today', date: new Date() },
+                            { label: 'Yesterday', date: addDays(new Date(), -1) },
+                            { label: '2022', date: new Date(2022, 4, 14, 12, 0, 0) },
+                            { label: '1985', date: new Date(1985, 4, 25, 12, 0, 0) },
+                          ].map((preset) => (
+                            <button
+                              key={preset.label}
+                              type="button"
+                              onClick={() => {
+                                setActiveLeagueView(null);
+                                setActiveTeam(null);
+                                setCustomSelectedMatch(null);
+                                setSelectedDate(preset.date);
+                                setDatePickerOpen(false);
+                              }}
+                              className="h-8 rounded-lg bg-[#141E36] hover:bg-[#5C7CFA]/25 border border-[#263354] text-[#CBD5E1] hover:text-white transition-colors cursor-pointer"
+                            >
+                              {preset.label}
+                            </button>
+                          ))}
+                        </div>
+                      </div>
+                    )}
                   </div>
 
                   <button
@@ -2015,6 +2185,7 @@ export default function App() {
                     onSaveSlip={(note) => handleSaveSlip(selectedMatch, selectedPrediction, note)}
                     onOpenAuth={() => setActiveTab('auth')}
                     onOpenTeam={(id, name, logo) => setActiveTeam({ id, name, logo })}
+                    onMatchLiveSync={handleLiveMatchSync}
                   />
                 ) : (
                   <div className="bg-[#0B0E14] border border-[#5C7CFA]/20 rounded-3xl p-10 text-center">
@@ -2052,6 +2223,7 @@ export default function App() {
               setMobileDrawerOpen(false);
               setActiveTeam({ id, name, logo });
             }}
+            onMatchLiveSync={handleLiveMatchSync}
             onClose={() => setMobileDrawerOpen(false)}
           />
         </div>

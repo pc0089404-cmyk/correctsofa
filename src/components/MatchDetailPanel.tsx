@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   ArrowLeft,
   Bell,
@@ -6,14 +6,11 @@ import {
   Bookmark,
   Check,
   CheckCircle2,
-  AlertCircle,
-  Activity,
   TrendingUp,
   ChevronRight,
   ExternalLink,
   Flag,
   Globe,
-  Lock,
   MapPin,
   RefreshCw,
   Share2,
@@ -25,6 +22,7 @@ import { computeSetPiecePredictions, reconcilePredictionMarkets } from '../lib/p
 import { getLiveHalfInfo } from '../lib/liveTime';
 import { TeamCrest } from './TeamCrest';
 import { MatchPitchTracker } from './MatchPitchTracker';
+import { MatchMomentumBar } from './MatchMomentumBar';
 import { FullAiBrain } from './FullAiBrain';
 
 interface MatchDetailPanelProps {
@@ -38,6 +36,19 @@ interface MatchDetailPanelProps {
   onSaveSlip: (stakeNote: string) => Promise<void>;
   onOpenAuth: () => void;
   onOpenTeam?: (teamId: string, name: string, logo: string) => void;
+  onMatchLiveSync?: (patch: {
+    id: string;
+    state: MatchItem['state'];
+    homeScore: number;
+    awayScore: number;
+    firstHalfHome: number | null;
+    firstHalfAway: number | null;
+    displayClock: string;
+    shortDetail: string;
+    statusDetail: string;
+    statusName: string;
+    period: number;
+  }) => void;
   onClose?: () => void;
 }
 
@@ -143,11 +154,12 @@ export function MatchDetailPanel({
   onSaveSlip,
   onOpenAuth,
   onOpenTeam,
+  onMatchLiveSync,
   onClose,
 }: MatchDetailPanelProps) {
-  const consensusCacheKey = `consensus:${match.id}`;
+  const consensusCacheKey = `consensus:v26:${match.id}`;
 
-  const [tab, setTab] = useState<DetailTab>(() => (match.state === 'post' ? 'corners' : 'details'));
+  const [tab, setTab] = useState<DetailTab>('details');
   const [predTab, setPredTab] = useState<PredictSubTab>('scores');
   const [webFilter, setWebFilter] = useState<string>('all');
   const [summary, setSummary] = useState<MatchSummary | null>(null);
@@ -165,19 +177,84 @@ export function MatchDetailPanel({
   const [saving, setSaving] = useState(false);
   const [savedOk, setSavedOk] = useState(false);
 
+  const matchRef = useRef(match);
+  matchRef.current = match;
+  const onMatchLiveSyncRef = useRef(onMatchLiveSync);
+  onMatchLiveSyncRef.current = onMatchLiveSync;
+
+  const displayMatch = useMemo<MatchItem>(() => {
+    const ls = summary?.matchId === match.id ? summary.liveScore : undefined;
+    if (!ls) return match;
+    const rankState = (s: MatchItem['state']) => (s === 'post' ? 2 : s === 'in' ? 1 : 0);
+    const nextState = rankState(ls.matchState) >= rankState(match.state) ? ls.matchState : match.state;
+    return {
+      ...match,
+      state: nextState,
+      statusName: ls.statusName || match.statusName,
+      statusDetail: ls.statusDetail || match.statusDetail,
+      shortDetail: ls.shortDetail || match.shortDetail,
+      displayClock: nextState === 'in' ? (ls.displayClock || match.displayClock) : ls.displayClock,
+      period: ls.period || match.period,
+      home: {
+        ...match.home,
+        score: Number.isFinite(ls.homeScore) ? ls.homeScore : match.home.score,
+        firstHalfScore: ls.firstHalfHome ?? match.home.firstHalfScore,
+      },
+      away: {
+        ...match.away,
+        score: Number.isFinite(ls.awayScore) ? ls.awayScore : match.away.score,
+        firstHalfScore: ls.firstHalfAway ?? match.away.firstHalfScore,
+      },
+    };
+  }, [match, summary]);
+
   useEffect(() => {
     setSavedOk(false);
     setStakeNote('');
     setUserVote(loadUserVote(match.id));
     setCopiedShare(false);
-    setTab(match.state === 'post' ? 'corners' : 'details');
+    setTab('details');
+    setSummary((curr) => (curr?.matchId === match.id ? curr : null));
+    if (match.state === 'post') {
+      setPredTab((curr) => (curr === 'webs' ? 'webs' : 'scores'));
+    }
+  }, [match.id]);
 
+  // Fast initial sync + live 2.5s polling so opening ANY match immediately shows real goals (never stuck on 0-0)
+  const shouldPollSummary = useMemo(() => {
+    if (displayMatch.state === 'in') return true;
+    if (displayMatch.state === 'pre') {
+      const kickoffMs = new Date(displayMatch.date).getTime();
+      if (!Number.isFinite(kickoffMs)) return true;
+      const diffMs = Date.now() - kickoffMs;
+      return diffMs >= -15 * 60_000 && diffMs <= 8 * 3600_000;
+    }
+    return false;
+  }, [displayMatch.state, displayMatch.date]);
+
+  useEffect(() => {
     let cancelled = false;
     const loadSummary = (quiet = false) => {
       if (!quiet) setSummaryLoading(true);
       fetchMatchSummaryWithFallback(match.id)
         .then((data) => {
-          if (!cancelled && data) setSummary(data);
+          if (cancelled || !data) return;
+          setSummary(data);
+          if (data.liveScore && onMatchLiveSyncRef.current) {
+            onMatchLiveSyncRef.current({
+              id: match.id,
+              state: data.liveScore.matchState,
+              homeScore: data.liveScore.homeScore,
+              awayScore: data.liveScore.awayScore,
+              firstHalfHome: data.liveScore.firstHalfHome,
+              firstHalfAway: data.liveScore.firstHalfAway,
+              displayClock: data.liveScore.displayClock,
+              shortDetail: data.liveScore.shortDetail,
+              statusDetail: data.liveScore.statusDetail,
+              statusName: data.liveScore.statusName,
+              period: data.liveScore.period,
+            });
+          }
         })
         .catch(() => {
           if (!cancelled && !quiet) setSummary(null);
@@ -189,8 +266,8 @@ export function MatchDetailPanel({
 
     loadSummary(false);
 
-    if (match.state === 'in') {
-      const iv = window.setInterval(() => loadSummary(true), 5_000);
+    if (shouldPollSummary) {
+      const iv = window.setInterval(() => loadSummary(true), 2_500);
       return () => {
         cancelled = true;
         window.clearInterval(iv);
@@ -200,7 +277,7 @@ export function MatchDetailPanel({
     return () => {
       cancelled = true;
     };
-  }, [match.id, match.state]);
+  }, [match.id, shouldPollSummary]);
 
   const fetchConsensus = useCallback(
     async (forceRefresh = false) => {
@@ -215,7 +292,10 @@ export function MatchDetailPanel({
       setConsensusLoading(true);
       setConsensusError('');
       try {
-        const typed = await fetchConsensusWithFallback(match, 'fixed', forceRefresh);
+        // Stable pre-match signature — NEVER re-fetches or changes picks when live goals are scored!
+        const latestMatch = matchRef.current;
+        const preMatchSig = latestMatch.state === 'post' ? 'post' : 'pre';
+        const typed = await fetchConsensusWithFallback(latestMatch, preMatchSig, forceRefresh);
         consensusClientCache.set(consensusCacheKey, typed);
         setConsensus(typed);
       } catch {
@@ -224,7 +304,7 @@ export function MatchDetailPanel({
         setConsensusLoading(false);
       }
     },
-    [match, consensusCacheKey]
+    [consensusCacheKey]
   );
 
   useEffect(() => {
@@ -233,27 +313,32 @@ export function MatchDetailPanel({
     fetchConsensus(false);
   }, [consensusCacheKey, fetchConsensus]);
 
-  const isLive = match.state === 'in';
-  const isPost = match.state === 'post';
-  const liveInfo = getLiveHalfInfo(match);
+  const statusBlob = `${displayMatch.statusName} ${displayMatch.statusDetail} ${displayMatch.shortDetail}`.toLowerCase();
+  const isPostponed = /postp|canc|aban|susp|forfeit/.test(statusBlob);
+  const isDelayedStatus = /delay|interrupt/.test(statusBlob);
+  const isLive = displayMatch.state === 'in' && !isPostponed && !isDelayedStatus;
+  const isPost = displayMatch.state === 'post' && !isPostponed && !isDelayedStatus;
+  const liveInfo = getLiveHalfInfo(displayMatch);
   const isHT = liveInfo.isHalfTime;
   const isOverduePre = useMemo(() => {
-    if (match.state !== 'pre') return false;
-    const ms = new Date(match.date).getTime();
-    return Number.isFinite(ms) && Date.now() - ms >= 12 * 60_000;
-  }, [match.state, match.date]);
-  const displayLeague = summary?.leagueName || match.leagueName;
-  const displayIncidents = summary?.incidents?.length ? summary.incidents : match.incidents;
+    if (displayMatch.state !== 'pre') return false;
+    const ms = new Date(displayMatch.date).getTime();
+    const ageMs = Date.now() - ms;
+    return Number.isFinite(ms) && ageMs >= 12 * 60_000 && ageMs <= 8 * 3600_000;
+  }, [displayMatch.state, displayMatch.date]);
+  const showDelayedBadge = isDelayedStatus || isPostponed || isOverduePre;
+  const displayLeague = summary?.leagueName || displayMatch.leagueName;
+  const displayIncidents = summary?.incidents?.length ? summary.incidents : displayMatch.incidents;
 
   const alignedPred = useMemo(
-    () => reconcilePredictionMarkets(prediction, match, consensus?.ftConsensus?.score || null),
-    [prediction, match, consensus?.ftConsensus?.score]
+    () => reconcilePredictionMarkets(prediction, displayMatch, consensus?.ftConsensus?.score || null),
+    [prediction, displayMatch, consensus?.ftConsensus?.score]
   );
 
-  const hasRealOdds = Boolean(match.odds?.homeMoneyline && match.odds?.awayMoneyline);
-  const odd1 = americanToDecimal(match.odds?.homeMoneyline) || probToFairDecimal(alignedPred.probHomeWin);
-  const oddX = americanToDecimal(match.odds?.drawMoneyline) || probToFairDecimal(alignedPred.probDraw);
-  const odd2 = americanToDecimal(match.odds?.awayMoneyline) || probToFairDecimal(alignedPred.probAwayWin);
+  const hasRealOdds = Boolean(displayMatch.odds?.homeMoneyline && displayMatch.odds?.awayMoneyline);
+  const odd1 = americanToDecimal(displayMatch.odds?.homeMoneyline) || probToFairDecimal(alignedPred.probHomeWin);
+  const oddX = americanToDecimal(displayMatch.odds?.drawMoneyline) || probToFairDecimal(alignedPred.probDraw);
+  const odd2 = americanToDecimal(displayMatch.odds?.awayMoneyline) || probToFairDecimal(alignedPred.probAwayWin);
 
   // Honest model win probability (NO fake vote counts!)
   const probStats = useMemo(() => {
@@ -325,7 +410,7 @@ export function MatchDetailPanel({
     const gkHomePct = Math.round((gkHome / gkSum) * 100);
 
     // Calibrated balanced Poisson model producing genuine OVER & UNDER picks
-    const sp = computeSetPiecePredictions(match, prediction);
+    const sp = computeSetPiecePredictions(displayMatch, prediction);
 
     return (
       <div className="rounded-3xl bg-[#0D1322] border border-[#263354] p-5 space-y-4">
@@ -553,85 +638,60 @@ export function MatchDetailPanel({
     const ftH = Number.isFinite(parts[0]) ? parts[0] : prediction.fullTimePick.home;
     const ftA = Number.isFinite(parts[1]) ? parts[1] : prediction.fullTimePick.away;
     const consistentGgNg = alignedPred.ggNgPick;
-    const hAbbr = match.home.abbreviation.replace(/\s+/g, '').slice(0, 4);
-    const aAbbr = match.away.abbreviation.replace(/\s+/g, '').slice(0, 4);
+    const hAbbr = displayMatch.home.abbreviation.replace(/\s+/g, '').slice(0, 4);
+    const aAbbr = displayMatch.away.abbreviation.replace(/\s+/g, '').slice(0, 4);
 
-    // When a match has ended, close all match predictions and leave ONLY Corners & Goal Kicks open
-    if (isPost) {
-      return (
-        <div className="rounded-3xl bg-[#0B0E14] border border-[#5C7CFA]/20 p-7 text-center space-y-4">
-          <div className="w-12 h-12 rounded-full bg-[#121A2E] border border-[#5C7CFA]/25 mx-auto flex items-center justify-center text-[#8DA2FF]">
-            <AlertCircle className="w-6 h-6" />
-          </div>
-          <div className="space-y-1">
-            <h3 className="text-[17px] font-display font-bold text-white">
-              Match Predictions Closed
-            </h3>
-            <p className="text-[13px] text-[#8E94A0] max-w-sm mx-auto leading-relaxed">
-              This match has finished ({match.home.score} - {match.away.score}). Match score &amp; market predictions are closed — Corners &amp; Goal Kicks remain open.
-            </p>
-          </div>
-          <button
-            type="button"
-            onClick={() => setTab('corners')}
-            className="inline-flex items-center gap-2 px-5 py-2.5 rounded-xl bg-[#121A2E] border border-[#5C7CFA]/40 text-[#8DA2FF] text-[13.5px] font-bold hover:bg-[#5C7CFA]/20 transition-colors cursor-pointer"
-          >
-            <Flag className="w-4 h-4" />
-            <span>View Corners &amp; Goal Kicks</span>
-          </button>
-        </div>
-      );
-    }
+    const actualFtStr = `${displayMatch.home.score}-${displayMatch.away.score}`;
+    const ftHit = isPost && headlineFtScore === actualFtStr;
+    const subTabsToShow = isPost
+      ? ([
+          { id: 'scores', label: 'Correct Score' },
+          { id: 'webs', label: `${totalSitesCount} Webs` },
+        ] as const)
+      : ([
+          { id: 'scores', label: 'Scores' },
+          { id: 'markets', label: 'Markets' },
+          { id: 'webs', label: `${totalSitesCount} Webs` },
+          { id: 'compare', label: 'Compare' },
+        ] as const);
+    const activePredTab: PredictSubTab =
+      isPost && predTab !== 'scores' && predTab !== 'webs' ? 'scores' : predTab;
 
     return (
       <div className="space-y-3.5">
-
-        {/* Live In-Play Status Banner */}
-        {isLive && (
-          <div className="rounded-3xl p-4 sm:p-5 bg-gradient-to-r from-[#1A1221] via-[#131B2E] to-[#11192C] border border-[#F43F5E]/35 flex flex-wrap items-center justify-between gap-3">
-            <div className="flex items-center gap-3 min-w-0">
-              <div className="w-10 h-10 rounded-full bg-[#F43F5E]/15 border border-[#F43F5E]/35 flex items-center justify-center text-[#FB7185] shrink-0">
-                <Activity className="w-5 h-5 animate-pulse" />
+        {isPost && (
+          <div className="rounded-2xl bg-[#0D1322] border border-[#263354] px-4 py-3 flex items-center justify-between gap-3">
+            <div className="min-w-0">
+              <div className="text-[11px] font-bold uppercase tracking-wider text-[#94A3B8]">
+                Pre-Match Correct Score Archive
               </div>
-              <div className="min-w-0">
-                <div className="flex flex-wrap items-center gap-2">
-                  <span className="text-[12px] font-extrabold text-[#FDA4AF] uppercase tracking-wider flex items-center gap-1.5">
-                    <span className="w-2 h-2 rounded-full bg-[#F43F5E] animate-ping" />
-                    {liveInfo.halfLabel || 'Live In-Play'}
-                  </span>
-                  {liveInfo.minutesLeftLabel && (
-                    <span className="text-[11px] px-2.5 py-0.5 rounded-full bg-[#F59E0B]/15 border border-[#F59E0B]/35 text-[#FCD34D] font-mono-num font-bold">
-                      {liveInfo.minutesLeftLabel}
-                    </span>
-                  )}
-                  <span className="text-[11px] px-2 py-0.5 rounded-full bg-[#19233C] border border-[#5C7CFA]/30 text-[#E2E8F0] font-mono-num font-bold">
-                    Score {match.home.score} - {match.away.score}
-                  </span>
-                </div>
-                <p className="text-[13px] text-[#CBD5E1] font-semibold mt-1 break-words">
-                  Pre-match prediction stays locked: <span className="font-mono-num font-bold text-[#34D399]">{headlineFtScore}</span>
-                  <span className="text-[#94A3B8] font-normal ml-2">
-                    ({headlineFtScore === `${match.home.score}-${match.away.score}` ? 'On target!' : 'Live events never change this pick'})
-                  </span>
-                </p>
+              <div className="text-[13.5px] font-semibold text-white mt-0.5">
+                Pick: <span className="font-mono-num text-[#34D399] font-bold">{headlineFtScore}</span>
+                <span className="mx-2 text-[#475569]">·</span>
+                Final: <span className="font-mono-num text-white font-bold">{actualFtStr}</span>
               </div>
             </div>
+            <span
+              className={`shrink-0 px-2.5 py-1 rounded-full text-[11px] font-extrabold border ${
+                ftHit
+                  ? 'bg-[#10B981]/15 border-[#10B981]/40 text-[#34D399]'
+                  : 'bg-[#141E36] border-[#263354] text-[#94A3B8]'
+              }`}
+            >
+              {ftHit ? 'Exact Hit' : 'Full-Time'}
+            </span>
           </div>
         )}
-        {/* Compact Sub-Tabs for Correct Score so there is NO long scrolling! */}
-        <div className="bg-[#0D1322] border border-[#263354] rounded-2xl p-1 grid grid-cols-4 gap-1">
-          {([
-            { id: 'scores', label: 'Scores' },
-            { id: 'markets', label: 'Markets' },
-            { id: 'webs', label: `${totalSitesCount} Webs` },
-            { id: 'compare', label: 'Compare' },
-          ] as const).map((st) => (
+
+        {/* Sub-Tabs: Full markets pre-kickoff/live, ONLY Correct Score archive on ended matches */}
+        <div className={`bg-[#0D1322] border border-[#263354] rounded-2xl p-1 grid gap-1 ${isPost ? 'grid-cols-2' : 'grid-cols-4'}`}>
+          {subTabsToShow.map((st) => (
             <button
               key={st.id}
               type="button"
               onClick={() => setPredTab(st.id)}
               className={`min-h-[40px] px-2 rounded-xl text-[12.5px] font-bold whitespace-nowrap transition-colors cursor-pointer ${
-                predTab === st.id
+                activePredTab === st.id
                   ? 'bg-gradient-to-r from-[#4F6DF5] to-[#7C3AED] text-white shadow-[0_4px_14px_rgba(92,124,250,0.3)]'
                   : 'text-[#94A3B8] hover:text-white hover:bg-[#141E36]'
               }`}
@@ -642,7 +702,7 @@ export function MatchDetailPanel({
         </div>
 
         {/* SUB-TAB 1: SCORES (1H / 2H / FT + Breakdown + Top Matrix) */}
-        {predTab === 'scores' && (
+        {activePredTab === 'scores' && (
           <div className="space-y-3.5">
             <div className="rounded-3xl bg-[#0D1322] border border-[#263354] p-4 sm:p-5 space-y-4">
               <div className="flex items-center justify-between gap-2.5">
@@ -727,10 +787,10 @@ export function MatchDetailPanel({
                   )}
                 </>
               )}
-              {alignedPred.predictionModel === 'v2.5' && (alignedPred.confidenceLevel || alignedPred.dataUsed?.length || alignedPred.dataMissing?.length) && (
+              {alignedPred.predictionModel === 'v2.5' && (alignedPred.confidenceLevel || alignedPred.dataUsed?.length) && (
                 <div className="pt-3 border-t border-[#263354] space-y-2">
                   <div className="flex flex-wrap items-center justify-between gap-2">
-                    <span className="text-[11px] font-bold uppercase tracking-wider text-[#94A3B8]">Data Transparency</span>
+                    <span className="text-[11px] font-bold uppercase tracking-wider text-[#94A3B8]">Live Feeds &amp; Data Used</span>
                     {alignedPred.confidenceLevel && (
                       <span
                         className={`px-2.5 py-0.5 rounded-full border text-[10.5px] font-bold ${
@@ -738,29 +798,16 @@ export function MatchDetailPanel({
                             ? 'bg-[#10B981]/15 border-[#10B981]/35 text-[#34D399]'
                             : alignedPred.confidenceLevel === 'Medium'
                               ? 'bg-[#06B6D4]/15 border-[#06B6D4]/35 text-[#22D3EE]'
-                              : alignedPred.confidenceLevel === 'Unavailable'
-                                ? 'bg-[#F43F5E]/15 border-[#F43F5E]/35 text-[#FDA4AF]'
-                                : 'bg-[#F59E0B]/15 border-[#F59E0B]/35 text-[#FBBF24]'
+                              : 'bg-[#F59E0B]/15 border-[#F59E0B]/35 text-[#FBBF24]'
                         }`}
                       >
-                        Confidence: {alignedPred.confidenceLevel}
+                        Confidence: {alignedPred.confidenceLevel === 'Unavailable' ? 'Low' : alignedPred.confidenceLevel}
                       </span>
                     )}
                   </div>
-                  {alignedPred.insufficientData ? (
-                    <div className="rounded-xl bg-[#F43F5E]/10 border border-[#F43F5E]/30 px-3.5 py-2.5 text-[12px] text-[#FDA4AF]">
-                      Prediction unavailable for this match — not enough verified data from our sources yet.
-                    </div>
-                  ) : (
-                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-2 text-[11.5px]">
-                      <div className="rounded-xl bg-[#081512] border border-[#10B981]/20 px-3 py-2 text-[#CBD5E1]">
-                        <span className="font-bold text-[#34D399]">Used: </span>
-                        {alignedPred.dataUsed?.length ? alignedPred.dataUsed.join(', ') : 'Basic match info'}
-                      </div>
-                      <div className="rounded-xl bg-[#16120B] border border-[#F59E0B]/20 px-3 py-2 text-[#CBD5E1]">
-                        <span className="font-bold text-[#FBBF24]">Missing: </span>
-                        {alignedPred.dataMissing?.length ? alignedPred.dataMissing.join(', ') : 'None'}
-                      </div>
+                  {alignedPred.dataUsed && alignedPred.dataUsed.length > 0 && (
+                    <div className="rounded-xl bg-[#081512] border border-[#10B981]/20 px-3 py-2 text-[11.5px] text-[#CBD5E1]">
+                      {alignedPred.dataUsed.join(' · ')}
                     </div>
                   )}
                 </div>
@@ -829,7 +876,7 @@ export function MatchDetailPanel({
         )}
 
         {/* SUB-TAB 2: MARKETS (Safe Pick, GG/NG, Double Chance, Draw No Bet, O/U Goals) */}
-        {predTab === 'markets' && (
+        {!isPost && activePredTab === 'markets' && (
           <div className="space-y-3.5">
             <div className="rounded-3xl bg-[#10B981]/12 border border-[#10B981]/40 px-5 py-4 flex items-center justify-between gap-3">
               <div className="min-w-0">
@@ -938,7 +985,7 @@ export function MatchDetailPanel({
         )}
 
         {/* SUB-TAB 3: 36+ WEB SOURCES */}
-        {predTab === 'webs' && (
+        {activePredTab === 'webs' && (
           <div className="rounded-3xl bg-[#0D1322] border border-[#263354] p-4 sm:p-5 space-y-3.5">
             <div className="flex items-center justify-between gap-2">
               <div className="min-w-0">
@@ -1045,7 +1092,7 @@ export function MatchDetailPanel({
         )}
 
         {/* SUB-TAB 4: COMPARE LINKS & SAVE SLIP */}
-        {predTab === 'compare' && (
+        {!isPost && activePredTab === 'compare' && (
           <div className="space-y-3.5">
             <div className="rounded-3xl bg-[#0D1322] border border-[#263354] p-5">
               <div className="text-[14.5px] font-bold text-white mb-3">Compare on Top Tip Sites</div>
@@ -1166,82 +1213,91 @@ export function MatchDetailPanel({
       </div>
 
       {/* Hero Crest vs Crest Header (Sofascore-clean spacing) */}
-      <div className="bg-gradient-to-b from-[#0E1830] via-[#0B1224] to-[#080E1B] px-5 sm:px-7 pt-6 pb-7 border-b border-[#22304F]/70">
+      <div className="bg-gradient-to-b from-[#0E1830] via-[#0B1224] to-[#080E1B] px-4 sm:px-7 pt-6 pb-7 border-b border-[#22304F]/70 overflow-hidden">
         <div className="text-center mb-4">
           <span className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full bg-[#131E36] border border-[#2A3B63] text-[11px] font-semibold text-[#94A3B8] max-w-full truncate">
-            {match.country} · {displayLeague}
+            {displayMatch.country} · {displayLeague}
           </span>
         </div>
-        <div className="grid grid-cols-3 items-center gap-4">
+        <div className="grid grid-cols-3 items-center gap-2 sm:gap-4">
           <div className="flex flex-col items-center text-center min-w-0">
             <button
               type="button"
-              onClick={() => onOpenTeam && match.home.id && onOpenTeam(match.home.id, match.home.name, match.home.logo)}
+              onClick={() => onOpenTeam && displayMatch.home.id && onOpenTeam(displayMatch.home.id, displayMatch.home.name, displayMatch.home.logo)}
               className="hover:opacity-85 transition-opacity cursor-pointer"
             >
-              <TeamCrest src={match.home.logo} name={match.home.name} abbreviation={match.home.abbreviation} color={match.home.color} size="lg" />
+              <TeamCrest src={displayMatch.home.logo} name={displayMatch.home.name} abbreviation={displayMatch.home.abbreviation} color={displayMatch.home.color} size="lg" />
             </button>
             <button
               type="button"
-              onClick={() => onOpenTeam && match.home.id && onOpenTeam(match.home.id, match.home.name, match.home.logo)}
-              className="mt-2.5 text-[15px] font-bold text-white leading-snug line-clamp-2 hover:text-[#8DA2FF] cursor-pointer"
+              onClick={() => onOpenTeam && displayMatch.home.id && onOpenTeam(displayMatch.home.id, displayMatch.home.name, displayMatch.home.logo)}
+              className="mt-2.5 text-[14px] sm:text-[15px] font-bold text-white leading-snug line-clamp-2 max-w-full break-words hover:text-[#8DA2FF] cursor-pointer"
             >
-              {match.home.shortName}
+              {displayMatch.home.shortName}
             </button>
-            {isLive && (match.home.varActive || match.home.scoreCorrected) && (
-              <div className="flex flex-wrap items-center justify-center gap-1 mt-1.5">
-                {match.home.varActive && (
-                  <span className="px-2 py-0.5 rounded bg-[#F59E0B]/20 border border-[#F59E0B]/50 text-[#FDB022] text-[10px] font-extrabold uppercase tracking-wider animate-pulse">
+            {((isLive && displayMatch.home.varActive) || ((isLive || isPost) && displayMatch.home.scoreCorrected)) && (
+              <div className="flex flex-wrap items-center justify-center gap-1 mt-1.5 max-w-full">
+                {isLive && displayMatch.home.varActive && (
+                  <span className="px-1.5 py-0.5 rounded bg-[#F59E0B]/20 border border-[#F59E0B]/50 text-[#FDB022] text-[9.5px] font-extrabold uppercase tracking-wider animate-pulse">
                     VAR
                   </span>
                 )}
-                {match.home.scoreCorrected && (
-                  <span className="px-2 py-0.5 rounded bg-[#F04438]/20 border border-[#F04438]/50 text-[#FF8A80] text-[10px] font-extrabold uppercase tracking-wide">
-                    Score Correction
+                {(isLive || isPost) && displayMatch.home.scoreCorrected && (
+                  <span className="max-w-full truncate px-1.5 py-0.5 rounded bg-[#F04438]/20 border border-[#F04438]/50 text-[#FF8A80] text-[9.5px] font-bold">
+                    Corrected
                   </span>
                 )}
               </div>
             )}
-            <FormDots form={match.home.form} />
+            <FormDots form={displayMatch.home.form} />
           </div>
 
-          <div className="flex flex-col items-center justify-center text-center">
-            {isLive || isPost ? (
+          <div className="flex flex-col items-center justify-center text-center min-w-0">
+            {showDelayedBadge ? (
               <>
-                <span className={`text-[12.5px] font-extrabold uppercase tracking-wide ${isLive ? 'text-[#FB7185]' : 'text-[#94A3B8]'}`}>
+                <div className="text-[22px] font-extrabold text-white leading-tight">
+                  {formatTimeOnly(displayMatch.date)}
+                </div>
+                <div className="text-[13px] text-[#B8BDC7] mt-1">
+                  {formatDayLabel(displayMatch.date)}
+                </div>
+                <span className="mt-2 inline-flex items-center gap-1.5 px-3 py-1 rounded-full bg-[#F59E0B]/15 border border-[#F59E0B]/40 text-[11.5px] font-extrabold text-[#FBBF24]">
+                  <span className="w-1.5 h-1.5 rounded-full bg-[#F59E0B]" />
+                  <span>{isPostponed ? 'Postponed' : 'Delayed'}</span>
+                </span>
+              </>
+            ) : isLive || isPost ? (
+              <>
+                <div className="text-[34px] sm:text-[38px] font-extrabold font-mono-num leading-none tracking-tight text-white whitespace-nowrap">
+                  <span className={isLive ? 'text-[#F43F5E]' : 'text-white'}>{displayMatch.home.score}</span>
+                  <span className={`mx-1.5 sm:mx-2 ${isLive ? 'text-[#F43F5E]/80' : 'text-[#4B515E]'}`}>-</span>
+                  <span className={isLive ? 'text-[#F43F5E]' : 'text-white'}>{displayMatch.away.score}</span>
+                </div>
+                <span
+                  className={`mt-2 text-[14px] font-extrabold font-mono-num tracking-wide ${
+                    isLive ? 'text-[#F43F5E]' : 'text-[#94A3B8]'
+                  }`}
+                >
                   {isLive
-                    ? `${liveInfo.halfLabel || (isHT ? 'Half-Time' : 'LIVE')} · ${liveInfo.compactTimeLabel || match.displayClock || 'LIVE'}`
+                    ? isHT
+                      ? 'HT'
+                      : liveInfo.compactTimeLabel || displayMatch.displayClock || 'LIVE'
                     : 'Full-Time'}
                 </span>
-                {isLive && liveInfo.minutesLeftLabel && (
-                  <span className="mt-1 px-2.5 py-0.5 rounded-full bg-[#F59E0B]/15 border border-[#F59E0B]/35 text-[11px] font-bold text-[#FCD34D] font-mono-num">
-                    {liveInfo.minutesLeftLabel}
-                  </span>
-                )}
-                <div className="text-[38px] font-extrabold font-mono-num leading-none mt-1.5 tracking-tight text-white">
-                  <span className={isLive ? 'text-[#FB7185]' : ''}>{match.home.score}</span>
-                  <span className="mx-2 text-[#4B515E]">-</span>
-                  <span className={isLive ? 'text-[#FB7185]' : ''}>{match.away.score}</span>
-                </div>
                 {prediction.lockedFirstHalf && (
-                  <span className="text-[12px] font-mono-num text-[#94A3B8] mt-1.5">
-                    1H: {prediction.lockedFirstHalf}
+                  <span className="text-[11.5px] font-mono-num text-[#64748B] mt-1">
+                    1H {prediction.lockedFirstHalf}
                   </span>
                 )}
               </>
             ) : (
               <>
                 <div className="text-[24px] font-extrabold text-white leading-tight">
-                  {formatTimeOnly(match.date)}
+                  {formatTimeOnly(displayMatch.date)}
                 </div>
                 <div className="text-[14px] text-[#B8BDC7] mt-1">
-                  {formatDayLabel(match.date)}
+                  {formatDayLabel(displayMatch.date)}
                 </div>
-                {isOverduePre && (
-                  <span className="mt-1.5 px-2.5 py-0.5 rounded-full bg-[#F79009]/15 border border-[#F79009]/35 text-[11px] font-bold text-[#FDB022]">
-                    Delayed · Awaiting feed
-                  </span>
-                )}
               </>
             )}
           </div>
@@ -1249,38 +1305,52 @@ export function MatchDetailPanel({
           <div className="flex flex-col items-center text-center min-w-0">
             <button
               type="button"
-              onClick={() => onOpenTeam && match.away.id && onOpenTeam(match.away.id, match.away.name, match.away.logo)}
+              onClick={() => onOpenTeam && displayMatch.away.id && onOpenTeam(displayMatch.away.id, displayMatch.away.name, displayMatch.away.logo)}
               className="hover:opacity-85 transition-opacity cursor-pointer"
             >
-              <TeamCrest src={match.away.logo} name={match.away.name} abbreviation={match.away.abbreviation} color={match.away.color} size="lg" />
+              <TeamCrest src={displayMatch.away.logo} name={displayMatch.away.name} abbreviation={displayMatch.away.abbreviation} color={displayMatch.away.color} size="lg" />
             </button>
             <button
               type="button"
-              onClick={() => onOpenTeam && match.away.id && onOpenTeam(match.away.id, match.away.name, match.away.logo)}
-              className="mt-2.5 text-[15px] font-bold text-white leading-snug line-clamp-2 hover:text-[#8DA2FF] cursor-pointer"
+              onClick={() => onOpenTeam && displayMatch.away.id && onOpenTeam(displayMatch.away.id, displayMatch.away.name, displayMatch.away.logo)}
+              className="mt-2.5 text-[14px] sm:text-[15px] font-bold text-white leading-snug line-clamp-2 max-w-full break-words hover:text-[#8DA2FF] cursor-pointer"
             >
-              {match.away.shortName}
+              {displayMatch.away.shortName}
             </button>
-            {isLive && (match.away.varActive || match.away.scoreCorrected) && (
-              <div className="flex flex-wrap items-center justify-center gap-1 mt-1.5">
-                {match.away.varActive && (
-                  <span className="px-2 py-0.5 rounded bg-[#F59E0B]/20 border border-[#F59E0B]/50 text-[#FDB022] text-[10px] font-extrabold uppercase tracking-wider animate-pulse">
+            {((isLive && displayMatch.away.varActive) || ((isLive || isPost) && displayMatch.away.scoreCorrected)) && (
+              <div className="flex flex-wrap items-center justify-center gap-1 mt-1.5 max-w-full">
+                {isLive && displayMatch.away.varActive && (
+                  <span className="px-1.5 py-0.5 rounded bg-[#F59E0B]/20 border border-[#F59E0B]/50 text-[#FDB022] text-[9.5px] font-extrabold uppercase tracking-wider animate-pulse">
                     VAR
                   </span>
                 )}
-                {match.away.scoreCorrected && (
-                  <span className="px-2 py-0.5 rounded bg-[#F04438]/20 border border-[#F04438]/50 text-[#FF8A80] text-[10px] font-extrabold uppercase tracking-wide">
-                    Score Correction
+                {(isLive || isPost) && displayMatch.away.scoreCorrected && (
+                  <span className="max-w-full truncate px-1.5 py-0.5 rounded bg-[#F04438]/20 border border-[#F04438]/50 text-[#FF8A80] text-[9.5px] font-bold">
+                    Corrected
                   </span>
                 )}
               </div>
             )}
-            <FormDots form={match.away.form} />
+            <FormDots form={displayMatch.away.form} />
           </div>
         </div>
+        {(isLive || isPost) && (displayMatch.home.scoreCorrected || displayMatch.away.scoreCorrected) && (
+          <div className="mt-3 flex justify-center">
+            <span className="inline-flex items-center gap-1.5 max-w-full px-2.5 py-1 rounded-full bg-[#F04438]/12 border border-[#F04438]/35 text-[11px] font-semibold text-[#FF8A80] truncate">
+              <span className="w-1.5 h-1.5 rounded-full bg-[#F04438] shrink-0" />
+              <span className="truncate">
+                Score correction ({displayMatch.home.scoreCorrected && displayMatch.away.scoreCorrected
+                  ? `${displayMatch.home.shortName} & ${displayMatch.away.shortName}`
+                  : displayMatch.home.scoreCorrected
+                    ? displayMatch.home.shortName
+                    : displayMatch.away.shortName})
+              </span>
+            </span>
+          </div>
+        )}
       </div>
 
-      {/* Scrollable clean 7 Tabs — When match ends, only Corners & Full AI remain open */}
+      {/* Scrollable clean 7 Tabs — Info, Correct Score archive, Corners, Stats, Lineup, Events & Full AI all open */}
       <div className="flex items-center overflow-x-auto no-scrollbar border-b border-[#263354] bg-[#0B1120] px-1">
         {([
           { id: 'details', label: 'Info' },
@@ -1292,7 +1362,6 @@ export function MatchDetailPanel({
           { id: 'ai', label: 'Full AI' },
         ] as const).map((t) => {
           const active = tab === t.id;
-          const isClosedPost = isPost && t.id !== 'corners' && t.id !== 'ai';
           return (
             <button
               key={t.id}
@@ -1301,14 +1370,11 @@ export function MatchDetailPanel({
               className={`min-h-[44px] flex-1 min-w-[60px] px-2 py-3 text-[12px] sm:text-[13px] font-bold relative whitespace-nowrap shrink-0 transition-colors cursor-pointer inline-flex items-center justify-center gap-1 ${
                 active
                   ? 'text-white'
-                  : isClosedPost
-                    ? 'text-[#4D5462]'
-                    : t.id === 'ai'
-                      ? 'text-[#8DA2FF] hover:text-white'
-                      : 'text-[#8E94A0] hover:text-white'
+                  : t.id === 'ai'
+                    ? 'text-[#8DA2FF] hover:text-white'
+                    : 'text-[#8E94A0] hover:text-white'
               }`}
             >
-              {isClosedPost && <Lock className="w-3 h-3 shrink-0" />}
               <span>{t.label}</span>
               {active && <span className="absolute bottom-0 left-1.5 right-1.5 h-[3px] rounded-full bg-[#5C7CFA]" />}
             </button>
@@ -1318,40 +1384,7 @@ export function MatchDetailPanel({
 
       {/* Tab Content (concise, zero horizontal overflow on phones) */}
       <div className="p-4 sm:p-5 pb-12 space-y-4 bg-[#090E1A] flex-1 min-w-0 overflow-x-hidden">
-        {isPost && tab !== 'corners' && tab !== 'ai' && (
-          <div className="rounded-3xl bg-[#0D1322] border border-[#263354] p-7 text-center space-y-4">
-            <div className="w-12 h-12 rounded-full bg-[#141E36] border border-[#5C7CFA]/35 mx-auto flex items-center justify-center text-[#8DA2FF]">
-              <Lock className="w-6 h-6" />
-            </div>
-            <div className="space-y-1">
-              <h3 className="text-[17px] font-display font-bold text-white">
-                Match Ended ({match.home.score} - {match.away.score})
-              </h3>
-              <p className="text-[13px] text-[#94A3B8] max-w-sm mx-auto leading-relaxed">
-                This section is closed after Full-Time. Only <strong>Corners</strong> and <strong>Full AI</strong> remain open with Win / Lose results.
-              </p>
-            </div>
-            <div className="flex flex-wrap items-center justify-center gap-2.5">
-              <button
-                type="button"
-                onClick={() => setTab('corners')}
-                className="inline-flex items-center gap-2 px-5 py-2.5 rounded-xl bg-[#06B6D4] hover:bg-[#0891B2] text-[#041D24] text-[13.5px] font-bold transition-colors cursor-pointer"
-              >
-                <Flag className="w-4 h-4" />
-                <span>Corners (Win / Lose)</span>
-              </button>
-              <button
-                type="button"
-                onClick={() => setTab('ai')}
-                className="inline-flex items-center gap-2 px-5 py-2.5 rounded-xl bg-gradient-to-r from-[#4F6DF5]/20 to-[#7C3AED]/20 border border-[#8B5CF6]/45 text-[#C4B5FD] text-[13.5px] font-bold hover:opacity-90 transition-opacity cursor-pointer"
-              >
-                <TrendingUp className="w-4 h-4" />
-                <span>Full AI (Old Picks &amp; Win / Lose)</span>
-              </button>
-            </div>
-          </div>
-        )}
-        {!isPost && tab === 'details' && (
+        {tab === 'details' && (
           <>
             <div className="rounded-2xl bg-[#0D1322] border border-[#263354] px-4 py-3.5 flex items-center justify-between gap-2 text-[13.5px]">
               <span className="truncate text-[#F1F3F5] font-medium">
@@ -1365,17 +1398,17 @@ export function MatchDetailPanel({
             <div className="grid grid-cols-2 gap-2.5">
               <button
                 type="button"
-                onClick={() => setTab(isPost ? 'corners' : 'predictions')}
+                onClick={() => setTab('predictions')}
                 className="rounded-2xl bg-[#10B981]/10 border border-[#10B981]/35 hover:border-[#34D399] p-3.5 text-left transition-colors cursor-pointer"
               >
                 <div className="text-[11.5px] text-[#34D399] font-semibold">
-                  {isPost ? 'Full-Time Score' : 'Correct Score Prediction'}
+                  {isPost ? 'Pre-Match Score Pick' : 'Correct Score Prediction'}
                 </div>
                 <div className="text-[20px] font-extrabold font-mono-num text-white mt-0.5">
-                  {isPost ? `${match.home.score} - ${match.away.score}` : headlineFtScore}
+                  {headlineFtScore}
                 </div>
                 <div className="text-[11.5px] text-[#A7F3D0] font-bold mt-1">
-                  {isPost ? 'Predictions Closed' : 'Open Predict →'}
+                  {isPost ? 'View Score Pick →' : 'Open Predict →'}
                 </div>
               </button>
 
@@ -1481,6 +1514,9 @@ export function MatchDetailPanel({
               </div>
             </div>
 
+            {/* SofaScore-Style Live Match Momentum Timeline */}
+            <MatchMomentumBar match={displayMatch} summary={summary} incidents={displayIncidents} />
+
             {/* Past Matches & Recent Form for Both Teams */}
             <div className="rounded-3xl bg-[#0D1322] border border-[#263354] p-5 space-y-4">
               <div className="flex items-center justify-between">
@@ -1578,11 +1614,11 @@ export function MatchDetailPanel({
           </>
         )}
 
-        {!isPost && tab === 'predictions' && renderPredictionsStack()}
+        {tab === 'predictions' && renderPredictionsStack()}
 
         {tab === 'ai' && (
           <FullAiBrain
-            match={match}
+            match={displayMatch}
             homeLineup={summary?.homeLineup || []}
             awayLineup={summary?.awayLineup || []}
             tracker={summary?.tracker}
@@ -1619,7 +1655,7 @@ export function MatchDetailPanel({
           </div>
         )}
 
-        {!isPost && tab === 'stats' && (
+        {tab === 'stats' && (
           <div className="rounded-3xl bg-[#0D1322] border border-[#263354] p-5">
             {summaryLoading ? (
               <div className="space-y-3 animate-pulse">
@@ -1659,7 +1695,7 @@ export function MatchDetailPanel({
           </div>
         )}
 
-        {!isPost && tab === 'events' && (
+        {tab === 'events' && (
           <div className="rounded-3xl bg-[#0D1322] border border-[#263354] p-4">
             {summaryLoading && !displayIncidents.length ? (
               <div className="space-y-3 py-2 animate-pulse">
@@ -1705,7 +1741,7 @@ export function MatchDetailPanel({
           </div>
         )}
 
-        {!isPost && tab === 'lineups' && (
+        {tab === 'lineups' && (
           <div className="rounded-3xl bg-[#0D1322] border border-[#263354] p-5">
             {summaryLoading ? (
               <div className="space-y-2.5 py-2 animate-pulse">

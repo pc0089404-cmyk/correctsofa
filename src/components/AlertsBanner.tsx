@@ -28,6 +28,12 @@ const ALERT_STYLES: Record<MatchAlertType, { badge: string; accent: string; labe
     label: 'PEN',
     Icon: Flag,
   },
+  correction: {
+    badge: 'bg-[#F04438] text-white',
+    accent: 'border-[#F04438]/60',
+    label: 'CORR',
+    Icon: ShieldAlert,
+  },
   redcard: {
     badge: 'bg-[#F04438] text-white',
     accent: 'border-[#F04438]/60',
